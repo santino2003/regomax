@@ -79,13 +79,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const url = new URL(window.location.href);
-    if (url.searchParams.get('registrado') === '1') {
+    if (url.searchParams.get('en_espera') === '1') {
         const mensaje = document.createElement('div');
         mensaje.className = 'alert alert-success';
-        mensaje.textContent = 'Ingreso exitoso. Escanee o ingrese otro DNI para continuar.';
+        mensaje.textContent = 'Vehículo registrado en espera. Use «Dar ingreso» en el listado para confirmar su entrada. Escanee o ingrese otro DNI para continuar.';
         alerta.replaceChildren(mensaje);
         document.getElementById('entrada').focus();
-        url.searchParams.delete('registrado');
+        url.searchParams.delete('en_espera');
         window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
     }
 
@@ -165,7 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (archivoSeleccionado) datos.append('archivo_jpg', archivoSeleccionado);
         enviar(formMotivo, '/api/ingresos/movimientos', datos, () => {
             ingresoGuardado = true;
-            window.location.href = '/ingresos?registrado=1';
+            window.location.href = '/ingresos?en_espera=1';
         });
     });
     actualizarMotivo();

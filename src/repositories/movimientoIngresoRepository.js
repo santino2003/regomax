@@ -34,7 +34,8 @@ class MovimientoIngresoRepository {
         for (const campo of ['motivo', 'tipo_movimiento']) {
             if (filtros[campo]) { condiciones.push(`movimiento.${campo} = ?`); params.push(filtros[campo]); }
         }
-        if (filtros.estado === 'pendientes') condiciones.push("movimiento.tipo_movimiento = 'INGRESO' AND egreso.id IS NULL");
+        if (filtros.estado === 'en_espera') condiciones.push("movimiento.tipo_movimiento = 'INGRESO' AND movimiento.estado_ingreso = 'EN_ESPERA' AND egreso.id IS NULL");
+        if (filtros.estado === 'pendientes') condiciones.push("movimiento.tipo_movimiento = 'INGRESO' AND egreso.id IS NULL AND movimiento.estado_ingreso = 'INGRESADO'");
         if (filtros.estado === 'egresados') condiciones.push("(movimiento.tipo_movimiento = 'EGRESO' OR egreso.id IS NOT NULL)");
         if (filtros.fecha_desde) { condiciones.push('movimiento.fecha_movimiento >= ?'); params.push(`${filtros.fecha_desde} 00:00:00`); }
         if (filtros.fecha_hasta) { condiciones.push('movimiento.fecha_movimiento < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(`${filtros.fecha_hasta} 00:00:00`); }
@@ -53,19 +54,20 @@ class MovimientoIngresoRepository {
         return db.query(
             `SELECT movimiento.id, movimiento.tipo_movimiento, movimiento.motivo, movimiento.nombre,
                     movimiento.apellido, movimiento.patente, movimiento.empresa, movimiento.fecha_movimiento,
-                    movimiento.ingreso_id,
+                    movimiento.ingreso_id, movimiento.estado_ingreso, movimiento.fecha_espera,
                     egreso.id AS egreso_id, egreso.fecha_movimiento AS fecha_egreso
              FROM ingresos_egresos movimiento
              LEFT JOIN ingresos_egresos egreso ON egreso.ingreso_id = movimiento.id
              ${where}
-             ORDER BY CASE WHEN movimiento.tipo_movimiento = 'INGRESO' AND egreso.id IS NULL THEN 0 ELSE 1 END,
+             ORDER BY CASE WHEN movimiento.tipo_movimiento = 'INGRESO' AND egreso.id IS NULL AND movimiento.estado_ingreso = 'EN_ESPERA' THEN 0
+                           WHEN movimiento.tipo_movimiento = 'INGRESO' AND egreso.id IS NULL THEN 1 ELSE 2 END,
                       movimiento.fecha_movimiento DESC, movimiento.id DESC LIMIT ${limite} OFFSET ${offset}`, params
         );
     }
 
     async obtenerParaEgreso(id, connection) {
         const rows = await db.query(
-            `SELECT id, tipo_movimiento, motivo, nombre, apellido, patente, empresa, orden_venta_id, archivo_jpg, personal_id, auto, cargo, turno, descripcion, empresa_ingreso_id
+            `SELECT id, tipo_movimiento, estado_ingreso, fecha_espera, fecha_movimiento, motivo, nombre, apellido, patente, empresa, orden_venta_id, archivo_jpg, personal_id, auto, cargo, turno, descripcion, empresa_ingreso_id
              FROM ingresos_egresos WHERE id = ? FOR UPDATE`, [id], connection
         );
         return rows[0] || null;
@@ -82,13 +84,26 @@ class MovimientoIngresoRepository {
         const { tipo_movimiento, motivo, nombre, apellido, patente, empresa, ingreso_id, orden_venta_id, archivo_jpg } = movimiento;
         const fechaMovimiento = new Date();
         fechaMovimiento.setMilliseconds(0);
-        const sql = `INSERT INTO ingresos_egresos (tipo_movimiento, motivo, nombre, apellido, patente, empresa, ingreso_id, orden_venta_id, archivo_jpg, personal_id, auto, cargo, turno, descripcion, empresa_ingreso_id, fecha_movimiento)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        const estadoIngreso = movimiento.estado_ingreso ?? 'INGRESADO';
+        const fechaEspera = estadoIngreso === 'EN_ESPERA' ? fechaMovimiento : null;
+        const sql = `INSERT INTO ingresos_egresos (tipo_movimiento, motivo, nombre, apellido, patente, empresa, ingreso_id, orden_venta_id, archivo_jpg, personal_id, auto, cargo, turno, descripcion, empresa_ingreso_id, fecha_movimiento, estado_ingreso, fecha_espera)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
         const parametros = [tipo_movimiento, motivo, nombre, apellido, patente, empresa ?? null, ingreso_id ?? null, orden_venta_id ?? null, archivo_jpg ?? null,
             movimiento.personal_id ?? null, movimiento.auto ?? null, movimiento.cargo ?? null, movimiento.turno ?? null, movimiento.descripcion ?? null, movimiento.empresa_ingreso_id ?? null,
-            formatMySQLLocal(fechaMovimiento)];
+            formatMySQLLocal(fechaMovimiento), estadoIngreso, fechaEspera ? formatMySQLLocal(fechaEspera) : null];
         const resultado = await db.query(sql, parametros, connection);
-        return { id: resultado.insertId, ...movimiento, fecha_movimiento: fechaMovimiento };
+        return { id: resultado.insertId, ...movimiento, estado_ingreso: estadoIngreso, fecha_espera: fechaEspera, fecha_movimiento: fechaMovimiento };
+    }
+
+    async confirmarIngreso(id, connection) {
+        const fechaMovimiento = new Date();
+        fechaMovimiento.setMilliseconds(0);
+        const resultado = await db.query(
+            `UPDATE ingresos_egresos SET estado_ingreso = 'INGRESADO', fecha_movimiento = ?
+             WHERE id = ? AND tipo_movimiento = 'INGRESO' AND estado_ingreso = 'EN_ESPERA' AND motivo <> 'Personal'`,
+            [formatMySQLLocal(fechaMovimiento), id], connection
+        );
+        return resultado.affectedRows === 1 ? { id, estado_ingreso: 'INGRESADO', fecha_movimiento: fechaMovimiento } : null;
     }
 
     async actualizar(id, movimiento, connection) {

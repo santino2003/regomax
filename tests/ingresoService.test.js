@@ -11,7 +11,8 @@ function crearContexto() {
     contar: mock.fn(async () => 123), listar: mock.fn(async () => []), crear: mock.fn(async datos => ({ id: 42, ...datos })),
     obtenerParaEgreso: mock.fn(async () => ({ id: 7, tipo_movimiento: 'INGRESO', motivo: 'CNFU/NFU',
       nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: 'Empresa de prueba' })),
-    obtenerEgreso: mock.fn(async () => null), obtenerDetalle: mock.fn(async () => null), actualizar: mock.fn(async () => {})
+    obtenerEgreso: mock.fn(async () => null), obtenerDetalle: mock.fn(async () => null), actualizar: mock.fn(async () => {}),
+    confirmarIngreso: mock.fn(async id => ({ id, estado_ingreso: 'INGRESADO', fecha_movimiento: new Date('2026-12-10T15:00:00Z') }))
   };
   const clientes = { obtenerTodos: mock.fn(async () => []), obtenerPorId: mock.fn(async () => ({ id: 2, empresa: 'Empresa de prueba' })) };
   const ordenes = { obtenerParaIngresosLogistica: mock.fn(async () => []),
@@ -157,7 +158,7 @@ test('Ingresos: fechas y opciones de filtro inválidas se rechazan antes de cons
 test('Ingresos: registrar normaliza los campos y descarta propiedades ajenas al movimiento', async () => {
   const f = crearContexto();
   const entrada = Object.freeze({ ...movimiento, empresa: 'Empresa enviada sin autorización', id: 900 });
-  const esperado = { tipo_movimiento: 'INGRESO', motivo: 'Otro', nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: null };
+  const esperado = { tipo_movimiento: 'INGRESO', motivo: 'Otro', nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: null, estado_ingreso: 'EN_ESPERA' };
   assert.deepEqual(await f.servicio.registrarMovimiento(entrada), { id: 42, ...esperado });
   assert.deepEqual(f.movimientos.crear.mock.calls[0].arguments, [esperado]);
   assert.equal(f.clientes.obtenerPorId.mock.callCount(), 0);
@@ -346,6 +347,95 @@ test('Ingresos: dar egreso conserva los datos originales, vincula la salida y us
   assert.deepEqual(f.movimientos.crear.mock.calls[0].arguments, [esperado, f.conexion]);
   assert.equal(f.db.withTransaction.mock.callCount(), 1);
   assert.equal(f.clientes.obtenerPorId.mock.callCount(), 0);
+});
+
+test('Ingresos: todos los motivos de vehículos empiezan en espera aunque el cliente envíe otro estado', async () => {
+  for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita']) {
+    const f = crearContexto();
+    const resultado = await f.servicio.registrarMovimiento({ ...movimiento, motivo, cliente_id: 2,
+      empresa_ingreso_id: 3, orden_venta_id: 5, estado_ingreso: 'INGRESADO', fecha_espera: '2000-01-01' });
+    assert.equal(resultado.estado_ingreso, 'EN_ESPERA', motivo);
+    assert.equal(resultado.fecha_espera, undefined);
+  }
+});
+
+test('Ingresos: confirmar utiliza el registro bloqueado, conserva sus datos y cambia la fecha dentro de la transacción', async () => {
+  const f = crearContexto();
+  const ingreso = { id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'EN_ESPERA', motivo: 'Logística',
+    nombre: 'Ana', patente: 'AB123CD', empresa: 'Cliente original', orden_venta_id: 5,
+    archivo_jpg: '/uploads/ingresos/remito.pdf', fecha_espera: new Date('2026-12-10T14:00:00Z'),
+    fecha_movimiento: new Date('2026-12-10T14:00:00Z') };
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ingreso);
+  assert.deepEqual(await f.servicio.registrarIngreso('7'), { ...ingreso, estado_ingreso: 'INGRESADO',
+    fecha_movimiento: new Date('2026-12-10T15:00:00Z') });
+  for (const metodo of ['obtenerParaEgreso', 'obtenerEgreso', 'confirmarIngreso']) {
+    assert.deepEqual(f.movimientos[metodo].mock.calls[0].arguments, [7, f.conexion]);
+  }
+  assert.equal(f.movimientos.crear.mock.callCount(), 0);
+  assert.equal(f.db.withTransaction.mock.callCount(), 1);
+});
+
+test('Ingresos: confirmar rechaza identificadores inválidos antes de abrir una transacción', async () => {
+  const f = crearContexto();
+  for (const id of [undefined, null, '', '01', '1.5', [], [7], {}, true, 0, -1, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(f.servicio.registrarIngreso(id), { status: 400 });
+  }
+  assert.equal(f.db.withTransaction.mock.callCount(), 0);
+});
+
+test('Ingresos: confirmar rechaza personal, egresos y registros que ya no están en espera', async () => {
+  for (const [ingreso, status] of [
+    [null, 404],
+    [{ tipo_movimiento: 'EGRESO', estado_ingreso: 'EN_ESPERA' }, 400],
+    [{ tipo_movimiento: 'INGRESO', motivo: 'Personal', estado_ingreso: 'EN_ESPERA' }, 400],
+    [{ tipo_movimiento: 'INGRESO', motivo: 'Basura', estado_ingreso: 'INGRESADO' }, 409],
+    [{ tipo_movimiento: 'INGRESO', motivo: 'Basura' }, 409]
+  ]) {
+    const f = crearContexto();
+    f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ingreso);
+    await assert.rejects(f.servicio.registrarIngreso(7), { status });
+    assert.equal(f.movimientos.confirmarIngreso.mock.callCount(), 0);
+  }
+});
+
+test('Ingresos: confirmar detecta una salida previa o una actualización que ya no coincide', async () => {
+  for (const conEgreso of [true, false]) {
+    const f = crearContexto();
+    f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ tipo_movimiento: 'INGRESO', motivo: 'Basura', estado_ingreso: 'EN_ESPERA' }));
+    f.movimientos.obtenerEgreso.mock.mockImplementation(async () => conEgreso ? { id: 42 } : null);
+    f.movimientos.confirmarIngreso.mock.mockImplementation(async () => null);
+    await assert.rejects(f.servicio.registrarIngreso(7), { status: 409 });
+    assert.equal(f.movimientos.confirmarIngreso.mock.callCount(), conEgreso ? 0 : 1);
+  }
+});
+
+test('Ingresos: un vehículo en espera no puede egresar y los ingresados y personal mantienen su salida', async () => {
+  for (const [motivo, estado] of [['Logística', 'EN_ESPERA'], ['Logística', 'INGRESADO'], ['Personal', 'INGRESADO']]) {
+    const f = crearContexto();
+    f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ tipo_movimiento: 'INGRESO', motivo, estado_ingreso: estado }));
+    if (estado === 'EN_ESPERA') {
+      await assert.rejects(f.servicio.registrarEgreso(7), { status: 409, message: 'El vehículo está en espera. Primero debe dar ingreso.' });
+      assert.equal(f.movimientos.crear.mock.callCount(), 0);
+    } else {
+      assert.equal((await f.servicio.registrarEgreso(7)).tipo_movimiento, 'EGRESO');
+    }
+  }
+});
+
+test('Ingresos: editar un vehículo en espera conserva su estado aunque se envíe otro', async () => {
+  const f = crearContexto();
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ tipo_movimiento: 'INGRESO', motivo: 'Basura', estado_ingreso: 'EN_ESPERA' }));
+  const resultado = await f.servicio.editarIngreso(7, { ...movimiento, motivo: 'Basura', empresa_ingreso_id: 3, estado_ingreso: 'INGRESADO' });
+  assert.equal(resultado.estado_ingreso, 'EN_ESPERA');
+  assert.equal(f.movimientos.actualizar.mock.calls[0].arguments[1].estado_ingreso, undefined);
+  assert.equal(f.movimientos.confirmarIngreso.mock.callCount(), 0);
+});
+
+test('Ingresos: el filtro de espera se aplica al total y al listado', async () => {
+  const f = crearContexto();
+  await f.servicio.listarMovimientos(1, { estado: 'en_espera' });
+  assert.deepEqual(f.movimientos.contar.mock.calls[0].arguments, [{ estado: 'en_espera' }]);
+  assert.deepEqual(f.movimientos.listar.mock.calls[0].arguments, [50, 0, { estado: 'en_espera' }]);
 });
 
 test('Ingresos: dar egreso rechaza identificadores inválidos antes de abrir una transacción', async () => {

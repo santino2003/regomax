@@ -12,6 +12,7 @@ router.post('/personas', ingresoController.registrarPersona);
 router.post('/personal', ingresoUpload, personalController.registrarIngreso);
 router.post('/movimientos', ingresoUpload, ingresoController.registrarMovimiento);
 router.put('/movimientos/:id', ingresoUpload, ingresoController.editarIngreso);
+router.post('/movimientos/:id/ingreso', ingresoController.registrarIngreso);
 router.post('/movimientos/:id/egreso', ingresoController.registrarEgreso);
 
 module.exports = router;

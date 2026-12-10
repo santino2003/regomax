@@ -55,6 +55,27 @@ Los movimientos históricos se conservan y sus egresos no se vinculan automátic
 el estado «Sin egreso vinculado» indica la ausencia de ese vínculo, no confirma
 que la persona siga dentro del predio.
 
+## Vehículos en espera
+
+Al registrar un vehículo desde **Ingreso con DNI**, **Guardar en espera** deja el
+registro en estado **En espera**. En el listado, el botón **Dar ingreso** muestra
+los datos para confirmar la entrada. Al confirmar pasa a **Sin egreso vinculado** y recién
+entonces permite **Dar egreso**. El flujo de **Ingreso de personal** sigue siendo
+directo, incluso cuando la persona tiene patente.
+
+La espera y el ingreso conservan el mismo registro y sus datos, empresa, orden y
+adjuntos. Se guarda la fecha de inicio de espera en `fecha_espera`; al confirmar,
+`fecha_movimiento` toma la fecha y hora argentina de la entrada efectiva. El detalle
+muestra ambas fechas. Editar los datos no cambia el estado. El listado permite
+filtrar **En espera** o **Ingresados sin egreso** y muestra primero los vehículos
+en espera, después los ingresos sin egreso y luego el historial.
+
+Para bases existentes, ejecutar una sola vez
+`src/scripts/ingresos_egresos_en_espera.sql` antes de iniciar esta versión. Los
+movimientos históricos conservan sus fechas y se consideran ya ingresados;
+no pasan a espera. Las tablas nuevas ya incluyen las columnas en
+`src/scripts/ingresos_egresos_table.sql`.
+
 ## Ingresos por logística
 
 El motivo **Logística** permite seleccionar una orden de venta **Abierta** o
@@ -62,8 +83,8 @@ El motivo **Logística** permite seleccionar una orden de venta **Abierta** o
 completa con el cliente final y la patente se ingresa manualmente. Al guardar se
 verifican nuevamente el estado y el cliente final de la orden. El movimiento
 conserva la empresa y el vínculo con la orden, también al dar egreso.
-El listado muestra nombre y apellido en una sola columna y prioriza los ingresos
-sin egreso vinculado; dentro de cada grupo ordena del más reciente al más antiguo.
+El listado muestra nombre y apellido en una sola columna y prioriza los vehículos
+en espera y los ingresos sin egreso; dentro de cada grupo ordena del más reciente al más antiguo.
 La orden de venta y el JPG adjunto no se muestran como columnas.
 
 Para tablas existentes, aplicar una vez `src/scripts/ingresos_egresos_logistica.sql`
@@ -142,8 +163,8 @@ El listado permite combinar nombre y apellido, patente, empresa, motivo, tipo de
 movimiento, estado y fechas del movimiento desde/hasta (ambos días incluidos).
 La búsqueda por texto admite términos separados y en cualquier orden. Los filtros
 se aplican al historial completo antes de paginar, y se conservan al navegar por
-las páginas o volver del detalle o la edición. Los ingresos sin egreso vinculado
-mantienen la prioridad. **Limpiar** vuelve al historial completo.
+las páginas o volver del detalle o la edición. Los vehículos en espera y los
+ingresos sin egreso mantienen la prioridad. **Limpiar** vuelve al historial completo.
 
 ## Descripción de ingresos y personal
 

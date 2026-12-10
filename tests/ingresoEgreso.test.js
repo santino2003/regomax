@@ -1,14 +1,16 @@
 const { test, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const ejs = require('ejs');
 const { loadModule, dispatch } = require('../test-support/loadModule');
 const fechaUtils = require('../src/utils/fecha');
 
 mock.method(console, 'error', () => {});
 
-function crearRutas(registrarEgreso = async id => ({ id: 42, ingreso_id: Number(id), tipo_movimiento: 'EGRESO' })) {
-  const servicio = { registrarEgreso: mock.fn(registrarEgreso) };
+function crearRutas(registrarMovimiento = async id => ({ id: 42, ingreso_id: Number(id), tipo_movimiento: 'EGRESO' }), accion = 'egreso') {
+  const servicio = { [accion === 'ingreso' ? 'registrarIngreso' : 'registrarEgreso']: mock.fn(registrarMovimiento) };
   const controlador = loadModule('src/controllers/ingresoController.js', { '../services/ingresoService': servicio });
   const cuentas = {
     operador: { username: 'operador', role: 'user', permissions: { 'ingresos:create': true } },
@@ -20,7 +22,7 @@ function crearRutas(registrarEgreso = async id => ({ id: 42, ingreso_id: Number(
     '../controllers/personalController': { registrarIngreso(req, res) { res.json({ success: true }); } }
   });
   return { servicio, solicitar: token => dispatch(rutas, {
-    method: 'POST', url: '/movimientos/7/egreso', originalUrl: '/api/ingresos/movimientos/7/egreso',
+    method: 'POST', url: `/movimientos/7/${accion}`, originalUrl: `/api/ingresos/movimientos/7/${accion}`,
     headers: token ? { authorization: `Bearer ${token}` } : {},
     body: { nombre: 'Persona manipulada', ingreso_id: 99, fecha_movimiento: '2000-01-01' }
   }) };
@@ -31,6 +33,26 @@ test('Egresos: la ruta exige sesión y el permiso de ingresos antes de registrar
   assert.equal((await f.solicitar(null)).status, 401);
   assert.equal((await f.solicitar('sinPermiso')).status, 403);
   assert.equal(f.servicio.registrarEgreso.mock.callCount(), 0);
+});
+
+test('Espera: Dar ingreso exige sesión y permiso y utiliza solo el identificador de la URL', async () => {
+  const f = crearRutas(async id => ({ id: Number(id), estado_ingreso: 'INGRESADO' }), 'ingreso');
+  assert.equal((await f.solicitar(null)).status, 401);
+  assert.equal((await f.solicitar('sinPermiso')).status, 403);
+  assert.equal(f.servicio.registrarIngreso.mock.callCount(), 0);
+  assert.deepEqual(await f.solicitar('operador'), {
+    status: 200, data: { success: true, movimiento: { id: 7, estado_ingreso: 'INGRESADO' } }
+  });
+  assert.deepEqual(f.servicio.registrarIngreso.mock.calls[0].arguments, ['7']);
+});
+
+test('Espera: la confirmación informa conflictos y oculta los errores internos', async () => {
+  for (const status of [400, 404, 409, undefined]) {
+    const f = crearRutas(async () => { throw Object.assign(new Error('Detalle de la falla'), { status }); }, 'ingreso');
+    const respuesta = await f.solicitar('operador');
+    assert.equal(respuesta.status, status || 500);
+    assert.equal(respuesta.data.error, status ? 'Detalle de la falla' : 'No se pudo confirmar el ingreso. Intente nuevamente.');
+  }
 });
 
 test('Egresos: la ruta utiliza el ingreso de la URL y descarta los datos enviados por el cliente', async () => {
@@ -83,13 +105,37 @@ test('Ingresos y egresos: guardan la hora argentina aunque el servidor esté en 
     const movimiento = { tipo_movimiento: tipo, ingreso_id: tipo === 'EGRESO' ? 7 : null, motivo: 'CNFU/NFU',
       nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: 'Empresa de prueba',
       fecha_movimiento: '2000-01-01 00:00:00' };
-    assert.deepEqual(await repositorio.crear(movimiento, conexion), { id: 42, ...movimiento, fecha_movimiento: ahora });
+    assert.deepEqual(await repositorio.crear(movimiento, conexion), { id: 42, ...movimiento,
+      estado_ingreso: 'INGRESADO', fecha_espera: null, fecha_movimiento: ahora });
     const [sql, parametros, recibida] = query.mock.calls.at(-1).arguments;
-    assert.match(sql, /empresa_ingreso_id, fecha_movimiento\)/);
+    assert.match(sql, /empresa_ingreso_id, fecha_movimiento, estado_ingreso, fecha_espera\)/);
     assert.deepEqual(parametros, [tipo, 'CNFU/NFU', 'Ana', 'García', 'AB123CD', 'Empresa de prueba',
-      movimiento.ingreso_id, null, null, null, null, null, null, null, null, '2026-11-27 23:30:00']);
+      movimiento.ingreso_id, null, null, null, null, null, null, null, null, '2026-11-27 23:30:00', 'INGRESADO', null]);
     assert.equal(recibida, conexion);
   }
+});
+
+test('Espera: las fechas de espera y entrada usan la hora argentina y la confirmación conserva el registro', async t => {
+  const ahora = new Date('2026-12-10T02:30:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: ahora });
+  const conexion = {};
+  const query = mock.fn(async sql => sql.startsWith('INSERT') ? { insertId: 7 } : { affectedRows: 1 });
+  const repositorio = loadModule('src/repositories/movimientoIngresoRepository.js', { '../config/db': { query } });
+  const espera = await repositorio.crear({ tipo_movimiento: 'INGRESO', estado_ingreso: 'EN_ESPERA', motivo: 'Logística',
+    nombre: 'Ana', apellido: 'García', patente: 'AB123CD', fecha_espera: '2000-01-01' }, conexion);
+  assert.deepEqual(espera.fecha_espera, ahora);
+  assert.deepEqual(query.mock.calls[0].arguments[1].slice(-3), ['2026-12-09 23:30:00', 'EN_ESPERA', '2026-12-09 23:30:00']);
+  t.mock.timers.tick(3600000);
+  assert.deepEqual(await repositorio.confirmarIngreso(7, conexion), {
+    id: 7, estado_ingreso: 'INGRESADO', fecha_movimiento: new Date('2026-12-10T03:30:00Z')
+  });
+  const [sql, parametros, recibida] = query.mock.calls[1].arguments;
+  assert.deepEqual(parametros, ['2026-12-10 00:30:00', 7]);
+  assert.equal(recibida, conexion);
+  assert.match(sql, /estado_ingreso = 'EN_ESPERA'/);
+  assert.doesNotMatch(sql, /fecha_espera\s*=/);
+  query.mock.mockImplementation(async () => ({ affectedRows: 0 }));
+  assert.equal(await repositorio.confirmarIngreso(7, conexion), null);
 });
 
 async function renderizarListado(movimientos, extras = {}) {
@@ -116,6 +162,104 @@ test('Egresos: el listado ofrece Dar egreso solo para ingresos sin salida y mues
   assert.match(html, /page=1/);
   assert.match(html, /page=3/);
 });
+
+test('Espera: el listado ofrece Dar ingreso solo a vehículos en espera y mantiene Dar egreso para personal', async () => {
+  const base = { motivo: 'Logística', nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: 'Empresa',
+    fecha_movimiento: new Date('2026-12-10T15:00:00Z') };
+  const html = await renderizarListado([
+    { ...base, id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'EN_ESPERA', fecha_espera: base.fecha_movimiento },
+    { ...base, id: 8, tipo_movimiento: 'INGRESO', estado_ingreso: 'INGRESADO', fecha_espera: base.fecha_movimiento },
+    { ...base, id: 9, tipo_movimiento: 'INGRESO', motivo: 'Personal', estado_ingreso: 'INGRESADO' },
+    { ...base, id: 10, tipo_movimiento: 'INGRESO', egreso_id: 42, estado_ingreso: 'INGRESADO' }
+  ], { filtros: { estado: 'en_espera' } });
+  const filas = html.match(/<tr>[\s\S]*?<\/tr>/g);
+  const espera = filas.find(fila => fila.includes('<td>7</td>'));
+  assert.match(espera, /data-dar-ingreso/);
+  assert.match(espera, /En espera/);
+  assert.doesNotMatch(espera, /data-dar-egreso/);
+  const ingresado = filas.find(fila => fila.includes('<td>8</td>'));
+  assert.match(ingresado, /Sin egreso vinculado/);
+  assert.match(ingresado, /data-dar-egreso/);
+  assert.doesNotMatch(ingresado, /data-dar-ingreso/);
+  assert.equal((html.match(/data-dar-ingreso/g) || []).length, 1);
+  assert.equal((html.match(/data-dar-egreso/g) || []).length, 2);
+  assert.match(filas.find(fila => fila.includes('<td>9</td>')), /data-dar-egreso/);
+  assert.match(html, /value="en_espera" selected/);
+  assert.match(html, /estado=en_espera/);
+  assert.match(html, /id="confirmarIngreso"/);
+});
+
+test('Espera: el detalle distingue la espera y conserva ambas fechas después del ingreso', async () => {
+  for (const estado of ['EN_ESPERA', 'INGRESADO']) {
+    const html = await ejs.renderFile(path.resolve(__dirname, '../views/ingresoDetalle.ejs'), {
+      username: 'operador', pagina: 1, errorDetalle: null, fechaUtils,
+      movimiento: { id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: estado, motivo: 'Logística',
+        nombre: 'Ana', apellido: 'García', patente: 'AB123CD', adjuntos: [],
+        fecha_movimiento: new Date('2026-12-10T15:00:00Z'), fecha_espera: new Date('2026-12-10T14:00:00Z') }
+    });
+    assert.match(html, /En espera desde/);
+    assert.match(html, estado === 'EN_ESPERA' ? /En espera/ : /Sin egreso vinculado/);
+    if (estado === 'INGRESADO') {
+      assert.match(html, /11:00/);
+      assert.match(html, /12:00/);
+    }
+  }
+});
+
+test('Espera: el filtro separa los vehículos en espera de los ingresos efectivos', async () => {
+  const query = mock.fn(async sql => sql.includes('COUNT(*)') ? [{ total: 0 }] : []);
+  const repositorio = loadModule('src/repositories/movimientoIngresoRepository.js', { '../config/db': { query } });
+  for (const [estado, esperado] of [['en_espera', 'EN_ESPERA'], ['pendientes', 'INGRESADO']]) {
+    await repositorio.contar({ estado });
+    await repositorio.listar(50, 0, { estado });
+    for (const llamada of query.mock.calls.slice(-2)) {
+      const where = llamada.arguments[0].split('WHERE')[1].split('ORDER BY')[0];
+      assert.ok(where.includes(`movimiento.estado_ingreso = '${esperado}'`));
+    }
+  }
+});
+
+for (const accion of ['ingreso', 'egreso']) {
+  test(`Espera: el botón de ${accion} confirma con la API, evita doble clic y conserva filtros`, async () => {
+    const elementos = new Map();
+    const titulo = accion === 'ingreso' ? 'Ingreso' : 'Egreso';
+    function elemento(id) {
+      if (!elementos.has(id)) elementos.set(id, { dataset: {}, eventos: {}, textContent: '',
+        classList: { add() {}, remove() {} }, replaceChildren() {},
+        addEventListener(evento, callback) { this.eventos[evento] = callback; },
+        querySelectorAll() { return [elemento('confirmar' + titulo)]; }
+      });
+      return elementos.get(id);
+    }
+    const boton = elemento('boton');
+    boton.dataset = { ingresoId: '7', persona: 'Ana', patente: 'AB123CD', empresa: 'Empresa', fecha: '10/12/2026' };
+    let iniciar;
+    const document = { body: { dataset: {} }, getElementById: elemento,
+      querySelectorAll: selector => selector === `[data-dar-${accion}]` ? [boton] : [],
+      addEventListener(evento, callback) { iniciar = callback; }
+    };
+    const window = { location: { href: 'http://localhost/ingresos/listado?estado=en_espera&page=2' } };
+    const mostrar = mock.fn();
+    const fetch = mock.fn(async () => ({ ok: true, json: async () => ({ success: true }) }));
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../src/assets/js/ingresosListado.js'), 'utf8'), {
+      document, window, URL, fetch, bootstrap: { Modal: { getOrCreateInstance: () => ({ show: mostrar }) } }
+    });
+    iniciar();
+    boton.eventos.click();
+    assert.equal(mostrar.mock.callCount(), 1);
+    assert.equal(elemento(accion + 'Patente').textContent, 'AB123CD');
+    const confirmar = elemento('confirmar' + titulo);
+    const envio = confirmar.eventos.click();
+    await confirmar.eventos.click();
+    await envio;
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(fetch.mock.calls[0].arguments[0], `/api/ingresos/movimientos/7/${accion}`);
+    const destino = new URL(window.location.href);
+    assert.equal(destino.searchParams.get('estado'), 'en_espera');
+    assert.equal(destino.searchParams.get('page'), '2');
+    assert.equal(destino.searchParams.get(accion === 'ingreso' ? 'registrado' : 'egreso'), '1');
+  });
+}
 
 test('Egresos: los nombres y empresas se escapan también en los datos de confirmación', async () => {
   const ataque = '\"><img src=x onerror=alert(1)>';

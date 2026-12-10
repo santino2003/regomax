@@ -113,6 +113,17 @@ const ingresoController = {
         }
     },
 
+    async registrarIngreso(req, res) {
+        try {
+            const movimiento = await ingresoService.registrarIngreso(req.params.id);
+            res.json({ success: true, movimiento });
+        } catch (error) {
+            if (!error.status) console.error('Error al confirmar ingreso:', error);
+            res.status(error.status || 500).json({ success: false,
+                error: error.status ? error.message : 'No se pudo confirmar el ingreso. Intente nuevamente.' });
+        }
+    },
+
     async identificarPersona(req, res) {
         try {
             const resultado = await ingresoService.identificar(req.body?.entrada);
