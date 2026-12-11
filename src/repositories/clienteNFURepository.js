@@ -18,7 +18,7 @@ class ClienteNFURepository {
 
     async obtenerTodos() {
         try {
-            const result = await db.query('SELECT * FROM clientes_nfu ORDER BY created_at DESC');
+            const result = await db.query('SELECT * FROM clientes_nfu ORDER BY empresa ASC, id ASC');
             return result;
         } catch (error) {
             console.error('Error al obtener clientes NFU:', error);
@@ -41,7 +41,7 @@ class ClienteNFURepository {
                 params.push(`%${filtros.cuit}%`);
             }
 
-            query += ' ORDER BY created_at DESC';
+            query += ' ORDER BY empresa ASC, id ASC';
 
             const result = await db.query(query, params);
             return result;
