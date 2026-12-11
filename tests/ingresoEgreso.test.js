@@ -10,7 +10,8 @@ const fechaUtils = require('../src/utils/fecha');
 mock.method(console, 'error', () => {});
 
 function crearRutas(registrarMovimiento = async id => ({ id: 42, ingreso_id: Number(id), tipo_movimiento: 'EGRESO' }), accion = 'egreso') {
-  const servicio = { [accion === 'ingreso' ? 'registrarIngreso' : 'registrarEgreso']: mock.fn(registrarMovimiento) };
+  const metodo = { ingreso: 'registrarIngreso', egreso: 'registrarEgreso', editar: 'editarIngreso' }[accion];
+  const servicio = { [metodo]: mock.fn(registrarMovimiento) };
   const controlador = loadModule('src/controllers/ingresoController.js', { '../services/ingresoService': servicio });
   const cuentas = {
     operador: { username: 'operador', role: 'user', permissions: { 'ingresos:create': true } },
@@ -21,8 +22,9 @@ function crearRutas(registrarMovimiento = async id => ({ id: 42, ingreso_id: Num
     '../controllers/ingresoController': controlador, '../middleware/auth': autenticacion,
     '../controllers/personalController': { registrarIngreso(req, res) { res.json({ success: true }); } }
   });
+  const url = accion === 'editar' ? '/movimientos/7' : `/movimientos/7/${accion}`;
   return { servicio, solicitar: token => dispatch(rutas, {
-    method: 'POST', url: `/movimientos/7/${accion}`, originalUrl: `/api/ingresos/movimientos/7/${accion}`,
+    method: accion === 'editar' ? 'PUT' : 'POST', url, originalUrl: '/api/ingresos' + url,
     headers: token ? { authorization: `Bearer ${token}` } : {},
     body: { nombre: 'Persona manipulada', ingreso_id: 99, fecha_movimiento: '2000-01-01' }
   }) };
@@ -33,6 +35,30 @@ test('Egresos: la ruta exige sesión y el permiso de ingresos antes de registrar
   assert.equal((await f.solicitar(null)).status, 401);
   assert.equal((await f.solicitar('sinPermiso')).status, 403);
   assert.equal(f.servicio.registrarEgreso.mock.callCount(), 0);
+});
+
+test('Edición: la API devuelve conflicto si el ingreso ya tiene un egreso registrado', async () => {
+  const mensaje = 'No se puede editar un ingreso que ya tiene un egreso registrado.';
+  const f = crearRutas(async () => { throw Object.assign(new Error(mensaje), { status: 409 }); }, 'editar');
+  assert.deepEqual(await f.solicitar('operador'), { status: 409, data: { success: false, error: mensaje } });
+});
+
+test('Edición: un enlace directo solo abre el formulario mientras no haya egreso', async () => {
+  for (const egresoId of [null, 42]) {
+    const servicio = {
+      obtenerDetalle: mock.fn(async () => ({ id: 7, tipo_movimiento: 'INGRESO', egreso_id: egresoId })),
+      obtenerDatosNuevoIngreso: mock.fn(async () => ({}))
+    };
+    const controlador = loadModule('src/controllers/ingresoController.js', { '../services/ingresoService': servicio });
+    const res = { statusCode: 200, status(codigo) { this.statusCode = codigo; return this; }, render: mock.fn() };
+    await controlador.vistaEditarIngreso({ params: { id: '7' }, query: { page: '2' }, user: { username: 'operador' } }, res);
+    assert.equal(res.statusCode, egresoId ? 409 : 200);
+    const [vista, datos] = res.render.mock.calls[0].arguments;
+    assert.equal(vista, egresoId ? 'ingresoDetalle' : 'ingresosEditar');
+    assert.equal(datos.pagina, 2);
+    assert.equal(servicio.obtenerDatosNuevoIngreso.mock.callCount(), egresoId ? 0 : 1);
+    if (egresoId) assert.match(datos.errorDetalle, /ya tiene un egreso registrado/);
+  }
 });
 
 test('Espera: Dar ingreso exige sesión y permiso y utiliza solo el identificador de la URL', async () => {
@@ -187,6 +213,32 @@ test('Espera: el listado ofrece Dar ingreso solo a vehículos en espera y mantie
   assert.match(html, /value="en_espera" selected/);
   assert.match(html, /estado=en_espera/);
   assert.match(html, /id="confirmarIngreso"/);
+});
+
+test('Edición: listado y detalle ofrecen editar solo antes del egreso, también para personal', async () => {
+  for (const motivo of ['Logística', 'Personal']) {
+    const base = { motivo, nombre: 'Ana', apellido: 'García', patente: 'AB123CD', adjuntos: [],
+      fecha_movimiento: new Date('2026-12-11T15:00:00Z') };
+    const movimientos = [
+      { ...base, id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'EN_ESPERA' },
+      { ...base, id: 8, tipo_movimiento: 'INGRESO', estado_ingreso: 'INGRESADO' },
+      { ...base, id: 9, tipo_movimiento: 'INGRESO', egreso_id: 42 },
+      { ...base, id: 42, tipo_movimiento: 'EGRESO', ingreso_id: 9 }
+    ];
+    const listado = await renderizarListado(movimientos);
+    const filas = listado.match(/<tr>[\s\S]*?<\/tr>/g);
+    for (const movimiento of movimientos) {
+      const fila = filas.find(valor => valor.includes(`<td>${movimiento.id}</td>`));
+      const detalle = await ejs.renderFile(path.resolve(__dirname, '../views/ingresoDetalle.ejs'), {
+        username: 'operador', pagina: 1, errorDetalle: null, fechaUtils, movimiento
+      });
+      for (const html of [fila, detalle]) {
+        if (movimiento.id === 7 || movimiento.id === 8) assert.match(html, /\/editar\?page=/);
+        else assert.doesNotMatch(html, /\/editar\?page=/);
+        assert.match(html, /\/ingresos\//);
+      }
+    }
+  }
 });
 
 test('Espera: el detalle distingue la espera y conserva ambas fechas después del ingreso', async () => {

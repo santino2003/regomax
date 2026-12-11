@@ -42,6 +42,7 @@ test('Ingresos: editar guarda solo los campos permitidos, conserva el archivo y 
   assert.equal(resultado.ingreso_id, undefined);
   assert.equal(f.movimientos.crear.mock.callCount(), 0);
   assert.deepEqual(f.movimientos.obtenerParaEgreso.mock.calls[0].arguments, [7, f.conexion]);
+  assert.deepEqual(f.movimientos.obtenerEgreso.mock.calls[0].arguments, [7, f.conexion]);
   assert.equal(f.movimientos.actualizar.mock.calls[0].arguments[2], f.conexion);
 });
 
@@ -64,6 +65,38 @@ test('Ingresos: editar rechaza un egreso o un movimiento inexistente sin actuali
     await assert.rejects(f.servicio.editarIngreso(7, movimiento), { status });
     assert.equal(f.movimientos.actualizar.mock.callCount(), 0);
   }
+});
+
+test('Ingresos: un ingreso con egreso queda cerrado para todos los motivos y no permite reemplazar adjuntos', async () => {
+  for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita', 'Personal']) {
+    const f = crearContexto();
+    const actual = { id: 7, tipo_movimiento: 'INGRESO', motivo, nombre: 'Ana', apellido: 'García',
+      patente: 'AB123CD', archivo_jpg: '/uploads/ingresos/original.pdf' };
+    f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => actual);
+    f.movimientos.obtenerEgreso.mock.mockImplementation(async () => ({ id: 42 }));
+    await assert.rejects(f.servicio.editarIngreso('7', { ...movimiento, motivo, empresa_ingreso_id: 3,
+      cliente_id: 2, orden_venta_id: 5, egreso_id: null }, { filename: 'reemplazo.pdf' }), {
+      status: 409, message: 'No se puede editar un ingreso que ya tiene un egreso registrado.'
+    });
+    assert.equal(f.movimientos.actualizar.mock.callCount(), 0);
+    assert.equal(f.empresas.obtener.mock.callCount(), 0);
+    assert.equal(f.clientes.obtenerPorId.mock.callCount(), 0);
+    assert.equal(f.ordenes.obtenerParaIngresoLogistica.mock.callCount(), 0);
+    assert.equal(actual.archivo_jpg, '/uploads/ingresos/original.pdf');
+    assert.deepEqual(f.movimientos.obtenerEgreso.mock.calls[0].arguments, [7, f.conexion]);
+  }
+});
+
+test('Ingresos: volver a guardar tras registrar el egreso rechaza los cambios del formulario anterior', async () => {
+  const f = crearContexto();
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ id: 7, tipo_movimiento: 'INGRESO',
+    estado_ingreso: 'INGRESADO', motivo: 'Basura' }));
+  const datos = { ...movimiento, motivo: 'Basura', empresa_ingreso_id: 3 };
+  await f.servicio.editarIngreso(7, datos);
+  assert.equal(f.movimientos.actualizar.mock.callCount(), 1);
+  f.movimientos.obtenerEgreso.mock.mockImplementation(async () => ({ id: 42 }));
+  await assert.rejects(f.servicio.editarIngreso(7, { ...datos, nombre: 'Modificado después de salir' }), { status: 409 });
+  assert.equal(f.movimientos.actualizar.mock.callCount(), 1);
 });
 
 test('Ingresos: el detalle incluye la imagen del ingreso original y el PDF del movimiento sin duplicados', async () => {

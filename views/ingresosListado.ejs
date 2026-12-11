@@ -45,8 +45,8 @@
             <div class="table-responsive">
                 <table class="table table-striped align-middle">
                     <thead><tr>
-                        <th scope="col">ID</th><th scope="col">Fecha y hora</th><th scope="col">Movimiento</th>
-                        <th scope="col">Motivo</th><th scope="col">Nombre y apellido</th><th scope="col">Patente</th>
+                        <th scope="col">ID</th><th scope="col">Fecha y hora</th><th scope="col">Patente</th>
+                        <th scope="col">Motivo</th><th scope="col">Nombre y apellido</th><th scope="col">Movimiento</th>
                         <th scope="col">Empresa</th><th scope="col">Estado</th><th scope="col">Acciones</th>
                     </tr></thead>
                     <tbody>
@@ -58,10 +58,10 @@
                             <tr>
                                 <td><%= movimiento.id %></td>
                                 <td><%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_movimiento) %></td>
-                                <td><%= enEspera ? 'En espera' : movimiento.tipo_movimiento %></td>
+                                <td><%= movimiento.patente || '—' %></td>
                                 <td><%= movimiento.motivo %></td>
                                 <td><%= movimiento.nombre %> <%= movimiento.apellido %></td>
-                                <td><%= movimiento.patente || '—' %></td>
+                                <td><%= enEspera ? 'En espera' : movimiento.tipo_movimiento %></td>
                                 <td><%= movimiento.empresa || '—' %></td>
                                 <td>
                                     <% if (movimiento.tipo_movimiento === 'INGRESO') { %>
@@ -102,7 +102,7 @@
                                             <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
                                         </button>
                                     <% } %>
-                                    <% if (movimiento.tipo_movimiento === 'INGRESO') { %>
+                                    <% if (movimiento.tipo_movimiento === 'INGRESO' && !movimiento.egreso_id) { %>
                                         <a href="/ingresos/<%= movimiento.id %>/editar?page=<%= pagina %>" class="btn btn-sm btn-outline-secondary" title="Editar ingreso" aria-label="Editar ingreso <%= movimiento.id %>"><i class="bi bi-pencil" aria-hidden="true"></i></a>
                                     <% } %>
                                     </div>

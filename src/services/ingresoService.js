@@ -158,6 +158,9 @@ class IngresoService {
             const actual = await movimientoIngresoRepository.obtenerParaEgreso(Number(id), connection);
             if (!actual) throw this.errorValidacion('El ingreso no existe.', 404);
             if (actual.tipo_movimiento !== 'INGRESO') throw this.errorValidacion('Solo se pueden editar ingresos.');
+            if (await movimientoIngresoRepository.obtenerEgreso(Number(id), connection)) {
+                throw this.errorValidacion('No se puede editar un ingreso que ya tiene un egreso registrado.', 409);
+            }
             if ((actual.motivo === 'Personal') !== (movimiento.motivo === 'Personal')) throw this.errorValidacion('Los ingresos de personal deben conservar ese motivo.');
             movimiento.orden_venta_id = null;
             movimiento.empresa_ingreso_id = null;

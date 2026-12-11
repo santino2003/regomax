@@ -13,6 +13,10 @@ const ingresoController = {
                 return res.status(400).render('ingresoDetalle', { title: 'Editar ingreso', username: req.user.username,
                     movimiento: null, pagina, errorDetalle: 'Solo se pueden editar ingresos.' });
             }
+            if (movimiento.egreso_id) {
+                return res.status(409).render('ingresoDetalle', { title: 'Editar ingreso', username: req.user.username,
+                    movimiento, pagina, errorDetalle: 'No se puede editar un ingreso que ya tiene un egreso registrado.' });
+            }
             const datos = await ingresoService.obtenerDatosNuevoIngreso();
             res.render('ingresosEditar', { title: 'Editar ingreso', username: req.user.username, movimiento, pagina, ...datos });
         } catch (error) {

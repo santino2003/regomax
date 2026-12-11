@@ -111,6 +111,12 @@ antes de usar esta versión. Las instalaciones nuevas ya incluyen la columna en
 
 ## Editar ingresos
 
+Solo se pueden editar ingresos que todavía no tengan un egreso vinculado, tanto
+de vehículos como de personal. Al registrar la salida, el ingreso y el egreso
+quedan disponibles solo para consulta. El listado y el detalle ocultan la edición;
+el acceso directo y la API también la rechazan, incluso si el formulario estaba
+abierto antes del egreso.
+
 El lápiz en las acciones del listado y **Editar ingreso** en el detalle permiten
 modificar nombre, apellido, motivo, empresa, patente y reemplazar el adjunto
 opcional. La fecha de ingreso y los egresos históricos conservan sus datos.
