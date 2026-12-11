@@ -13,6 +13,10 @@ const ingresoController = {
                 return res.status(400).render('ingresoDetalle', { title: 'Editar ingreso', username: req.user.username,
                     movimiento: null, pagina, errorDetalle: 'Solo se pueden editar ingresos.' });
             }
+            if (movimiento.egreso_id) {
+                return res.status(409).render('ingresoDetalle', { title: 'Editar ingreso', username: req.user.username,
+                    movimiento, pagina, errorDetalle: 'No se puede editar un ingreso que ya tiene un egreso registrado.' });
+            }
             const datos = await ingresoService.obtenerDatosNuevoIngreso();
             res.render('ingresosEditar', { title: 'Editar ingreso', username: req.user.username, movimiento, pagina, ...datos });
         } catch (error) {
@@ -110,6 +114,17 @@ const ingresoController = {
             if (!error.status) console.error('Error al registrar egreso:', error);
             res.status(error.status || 500).json({ success: false,
                 error: error.status ? error.message : 'No se pudo registrar el egreso. Intente nuevamente.' });
+        }
+    },
+
+    async registrarIngreso(req, res) {
+        try {
+            const movimiento = await ingresoService.registrarIngreso(req.params.id);
+            res.json({ success: true, movimiento });
+        } catch (error) {
+            if (!error.status) console.error('Error al confirmar ingreso:', error);
+            res.status(error.status || 500).json({ success: false,
+                error: error.status ? error.message : 'No se pudo confirmar el ingreso. Intente nuevamente.' });
         }
     },
 

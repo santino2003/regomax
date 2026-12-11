@@ -47,7 +47,7 @@ class IngresoService {
             if (valor) filtros[campo] = valor;
         }
         if (filtros.tipo_movimiento && !['INGRESO', 'EGRESO'].includes(filtros.tipo_movimiento)) throw this.errorValidacion('Seleccione un tipo de movimiento válido.');
-        if (filtros.estado && !['pendientes', 'egresados'].includes(filtros.estado)) throw this.errorValidacion('Seleccione un estado válido.');
+        if (filtros.estado && !['en_espera', 'pendientes', 'egresados'].includes(filtros.estado)) throw this.errorValidacion('Seleccione un estado válido.');
         for (const campo of ['fecha_desde', 'fecha_hasta']) {
             if (!filtros[campo]) continue;
             const fecha = new Date(`${filtros[campo]}T12:00:00Z`);
@@ -109,6 +109,7 @@ class IngresoService {
     async registrarMovimiento(datos, archivo) {
         const movimiento = this.validarCamposMovimiento(datos);
         if (movimiento.motivo === 'Personal') throw this.errorValidacion('Utilice la opción Ingreso de personal.');
+        if (movimiento.tipo_movimiento === 'INGRESO') movimiento.estado_ingreso = 'EN_ESPERA';
         if (archivo) movimiento.archivo_jpg = `/uploads/ingresos/${archivo.filename}`;
         if (['Basura', 'Acero', 'Proveedor', 'Visita'].includes(movimiento.motivo)) {
             return db.withTransaction(async connection => {
@@ -157,6 +158,9 @@ class IngresoService {
             const actual = await movimientoIngresoRepository.obtenerParaEgreso(Number(id), connection);
             if (!actual) throw this.errorValidacion('El ingreso no existe.', 404);
             if (actual.tipo_movimiento !== 'INGRESO') throw this.errorValidacion('Solo se pueden editar ingresos.');
+            if (await movimientoIngresoRepository.obtenerEgreso(Number(id), connection)) {
+                throw this.errorValidacion('No se puede editar un ingreso que ya tiene un egreso registrado.', 409);
+            }
             if ((actual.motivo === 'Personal') !== (movimiento.motivo === 'Personal')) throw this.errorValidacion('Los ingresos de personal deben conservar ese motivo.');
             movimiento.orden_venta_id = null;
             movimiento.empresa_ingreso_id = null;
@@ -196,7 +200,28 @@ class IngresoService {
                 throw this.errorValidacion('Seleccione un motivo válido.');
             }
             await movimientoIngresoRepository.actualizar(Number(id), movimiento, connection);
-            return { id: Number(id), ...movimiento, archivoAnterior: archivo ? actual.archivo_jpg : null };
+            return { id: Number(id), ...movimiento, estado_ingreso: actual.estado_ingreso,
+                archivoAnterior: archivo ? actual.archivo_jpg : null };
+        });
+    }
+
+    async registrarIngreso(ingresoId) {
+        if (!['string', 'number'].includes(typeof ingresoId) || !/^[1-9]\d*$/.test(String(ingresoId)) || !Number.isSafeInteger(Number(ingresoId))) {
+            throw this.errorValidacion('Seleccione un ingreso válido.');
+        }
+        const id = Number(ingresoId);
+        return db.withTransaction(async connection => {
+            const ingreso = await movimientoIngresoRepository.obtenerParaEgreso(id, connection);
+            if (!ingreso) throw this.errorValidacion('El ingreso seleccionado no existe.', 404);
+            if (ingreso.tipo_movimiento !== 'INGRESO' || ingreso.motivo === 'Personal') {
+                throw this.errorValidacion('Solo se puede dar ingreso a un vehículo en espera.');
+            }
+            if (ingreso.estado_ingreso !== 'EN_ESPERA' || await movimientoIngresoRepository.obtenerEgreso(id, connection)) {
+                throw this.errorValidacion('Este vehículo ya no está en espera. Actualice el listado.', 409);
+            }
+            const confirmado = await movimientoIngresoRepository.confirmarIngreso(id, connection);
+            if (!confirmado) throw this.errorValidacion('Este vehículo ya no está en espera. Actualice el listado.', 409);
+            return { ...ingreso, ...confirmado };
         });
     }
 
@@ -210,6 +235,9 @@ class IngresoService {
             if (!ingreso) throw this.errorValidacion('El ingreso seleccionado no existe.', 404);
             if (ingreso.tipo_movimiento !== 'INGRESO') {
                 throw this.errorValidacion('Solo se puede dar egreso a un ingreso.', 400);
+            }
+            if (ingreso.estado_ingreso === 'EN_ESPERA') {
+                throw this.errorValidacion('El vehículo está en espera. Primero debe dar ingreso.', 409);
             }
             if (await movimientoIngresoRepository.obtenerEgreso(id, connection)) {
                 throw this.errorValidacion('Este ingreso ya tiene un egreso registrado. Actualice el listado.', 409);

@@ -189,7 +189,8 @@
                         </div>
                         <button type="button" id="quitarArchivoIngreso" class="btn btn-outline-secondary btn-sm mt-2 d-none">Quitar archivo</button>
                     </div>
-                    <button type="submit" class="btn btn-primary mt-3"><i class="bi bi-save me-2"></i>Guardar ingreso</button>
+                    <p class="form-text mt-3">El vehículo quedará en espera. Confirme su entrada con «Dar ingreso» desde el listado.</p>
+                    <button type="submit" class="btn btn-primary mt-3"><i class="bi bi-hourglass-split me-2"></i>Guardar en espera</button>
                 </form>
                 <button type="button" class="btn btn-outline-secondary" data-reiniciar>Ingresar otro DNI</button>
                 <a href="/home" class="btn btn-outline-secondary ms-2">Volver</a>
@@ -202,6 +203,6 @@
     <script src="/assets/js/common.js"></script>
     <%- include('partials/empresaIngresoModal') %>
     <script src="/assets/js/empresasIngresos.js?v=abm-1"></script>
-    <script src="/assets/js/ingresosNuevo.js?v=empresa-abm-1"></script>
+    <script src="/assets/js/ingresosNuevo.js?v=en-espera-1"></script>
 </body>
 </html>

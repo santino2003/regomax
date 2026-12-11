@@ -2,6 +2,8 @@
 CREATE TABLE IF NOT EXISTS ingresos_egresos (
     id INT AUTO_INCREMENT PRIMARY KEY,
     tipo_movimiento ENUM('INGRESO', 'EGRESO') NOT NULL,
+    estado_ingreso ENUM('EN_ESPERA', 'INGRESADO') NOT NULL DEFAULT 'INGRESADO',
+    fecha_espera TIMESTAMP NULL DEFAULT NULL,
     motivo VARCHAR(100) NOT NULL,
     descripcion TEXT NULL,
     nombre VARCHAR(100) NOT NULL,

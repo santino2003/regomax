@@ -31,7 +31,7 @@
                     <select id="filtro_tipo" name="tipo_movimiento" class="form-select"><option value="">Todos</option><option value="INGRESO" <%= filtrosActuales.tipo_movimiento === 'INGRESO' ? 'selected' : '' %>>Ingreso</option><option value="EGRESO" <%= filtrosActuales.tipo_movimiento === 'EGRESO' ? 'selected' : '' %>>Egreso</option></select>
                 </div>
                 <div class="col-md-4"><label for="filtro_estado" class="form-label">Estado</label>
-                    <select id="filtro_estado" name="estado" class="form-select"><option value="">Todos</option><option value="pendientes" <%= filtrosActuales.estado === 'pendientes' ? 'selected' : '' %>>Sin egreso</option><option value="egresados" <%= filtrosActuales.estado === 'egresados' ? 'selected' : '' %>>Egresados</option></select>
+                    <select id="filtro_estado" name="estado" class="form-select"><option value="">Todos</option><option value="en_espera" <%= filtrosActuales.estado === 'en_espera' ? 'selected' : '' %>>En espera</option><option value="pendientes" <%= filtrosActuales.estado === 'pendientes' ? 'selected' : '' %>>Ingresados sin egreso</option><option value="egresados" <%= filtrosActuales.estado === 'egresados' ? 'selected' : '' %>>Egresados</option></select>
                 </div>
                 <div class="col-md-4"><label for="filtro_desde" class="form-label">Fecha del movimiento desde</label><input id="filtro_desde" name="fecha_desde" type="date" class="form-control" value="<%= filtrosActuales.fecha_desde || '' %>"></div>
                 <div class="col-md-4"><label for="filtro_hasta" class="form-label">Fecha del movimiento hasta</label><input id="filtro_hasta" name="fecha_hasta" type="date" class="form-control" value="<%= filtrosActuales.fecha_hasta || '' %>"></div>
@@ -45,28 +45,31 @@
             <div class="table-responsive">
                 <table class="table table-striped align-middle">
                     <thead><tr>
-                        <th scope="col">ID</th><th scope="col">Fecha y hora</th><th scope="col">Movimiento</th>
-                        <th scope="col">Motivo</th><th scope="col">Nombre y apellido</th><th scope="col">Patente</th>
-                        <th scope="col">Empresa</th><th scope="col">Egreso</th><th scope="col">Acciones</th>
+                        <th scope="col">ID</th><th scope="col">Fecha y hora</th><th scope="col">Patente</th>
+                        <th scope="col">Motivo</th><th scope="col">Nombre y apellido</th><th scope="col">Movimiento</th>
+                        <th scope="col">Empresa</th><th scope="col">Estado</th><th scope="col">Acciones</th>
                     </tr></thead>
                     <tbody>
                         <% if (!movimientos.length) { %>
                             <tr><td colspan="9" class="text-center text-muted">No hay ingresos ni egresos registrados para esta búsqueda.</td></tr>
                         <% } %>
-                        <% movimientos.forEach(movimiento => { %>
+                        <% movimientos.forEach(movimiento => {
+                            const enEspera = movimiento.tipo_movimiento === 'INGRESO' && movimiento.estado_ingreso === 'EN_ESPERA'; %>
                             <tr>
                                 <td><%= movimiento.id %></td>
                                 <td><%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_movimiento) %></td>
-                                <td><%= movimiento.tipo_movimiento %></td>
+                                <td><%= movimiento.patente || '—' %></td>
                                 <td><%= movimiento.motivo %></td>
                                 <td><%= movimiento.nombre %> <%= movimiento.apellido %></td>
-                                <td><%= movimiento.patente || '—' %></td>
+                                <td><%= enEspera ? 'En espera' : movimiento.tipo_movimiento %></td>
                                 <td><%= movimiento.empresa || '—' %></td>
                                 <td>
                                     <% if (movimiento.tipo_movimiento === 'INGRESO') { %>
                                         <% if (movimiento.egreso_id) { %>
                                             <span class="badge bg-secondary">Egresado</span>
                                             <div class="small text-muted"><%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_egreso) %></div>
+                                        <% } else if (enEspera) { %>
+                                            <span class="badge bg-info text-dark">En espera</span>
                                         <% } else { %>
                                             <span class="badge bg-warning text-dark">Sin egreso vinculado</span>
                                         <% } %>
@@ -78,7 +81,17 @@
                                     <div class="btn-group" role="group" aria-label="Acciones del movimiento <%= movimiento.id %>">
                                     <a href="/ingresos/<%= movimiento.id %>/detalle?page=<%= pagina %>" class="btn btn-sm btn-outline-primary" title="Ver detalles"
                                         aria-label="Ver detalles del movimiento <%= movimiento.id %>"><i class="bi bi-eye" aria-hidden="true"></i></a>
-                                    <% if (movimiento.tipo_movimiento === 'INGRESO' && !movimiento.egreso_id) { %>
+                                    <% if (enEspera && !movimiento.egreso_id && movimiento.motivo !== 'Personal') { %>
+                                        <button type="button" class="btn btn-sm btn-outline-success" title="Dar ingreso" data-dar-ingreso
+                                            data-ingreso-id="<%= movimiento.id %>"
+                                            data-persona="<%= movimiento.nombre %> <%= movimiento.apellido %>"
+                                            data-patente="<%= movimiento.patente || '—' %>"
+                                            data-empresa="<%= movimiento.empresa || '—' %>"
+                                            data-fecha="<%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_espera || movimiento.fecha_movimiento) %>"
+                                            aria-label="Dar ingreso al vehículo en espera <%= movimiento.id %>">
+                                            <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Dar ingreso
+                                        </button>
+                                    <% } else if (movimiento.tipo_movimiento === 'INGRESO' && !enEspera && !movimiento.egreso_id) { %>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Dar egreso" data-dar-egreso
                                             data-ingreso-id="<%= movimiento.id %>"
                                             data-persona="<%= movimiento.nombre %> <%= movimiento.apellido %>"
@@ -89,7 +102,7 @@
                                             <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
                                         </button>
                                     <% } %>
-                                    <% if (movimiento.tipo_movimiento === 'INGRESO') { %>
+                                    <% if (movimiento.tipo_movimiento === 'INGRESO' && !movimiento.egreso_id) { %>
                                         <a href="/ingresos/<%= movimiento.id %>/editar?page=<%= pagina %>" class="btn btn-sm btn-outline-secondary" title="Editar ingreso" aria-label="Editar ingreso <%= movimiento.id %>"><i class="bi bi-pencil" aria-hidden="true"></i></a>
                                     <% } %>
                                     </div>
@@ -113,31 +126,36 @@
         <a href="/home" class="btn btn-outline-secondary mt-3">Volver al inicio</a>
     </div>
 </div>
-<div class="modal fade" id="modalEgreso" tabindex="-1" aria-labelledby="tituloEgreso" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+<% for (const [accion, titulo, color, indicacion, etiquetaFecha, aviso] of [
+    ['ingreso', 'Ingreso', 'success', 'Verifique los datos antes de confirmar la entrada del vehículo en espera.', 'En espera desde', 'La entrada se registrará con la fecha y hora actuales.'],
+    ['egreso', 'Egreso', 'danger', 'Verifique los datos antes de registrar la salida.', 'Fecha de ingreso', 'La salida se registrará con la fecha y hora actuales.']
+]) { %>
+<div class="modal fade" id="modal<%= titulo %>" tabindex="-1" aria-labelledby="titulo<%= titulo %>" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="tituloEgreso">Confirmar egreso</h5>
+                <h5 class="modal-title" id="titulo<%= titulo %>">Confirmar <%= accion %></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
-                <div id="errorEgreso" class="alert alert-danger d-none" role="alert"></div>
-                <p>Verifique los datos antes de registrar la salida.</p>
+                <div id="error<%= titulo %>" class="alert alert-danger d-none" role="alert"></div>
+                <p><%= indicacion %></p>
                 <dl class="row mb-0">
-                    <dt class="col-sm-4">Ingreso</dt><dd class="col-sm-8" id="egresoIngreso"></dd>
-                    <dt class="col-sm-4">Persona</dt><dd class="col-sm-8" id="egresoPersona"></dd>
-                    <dt class="col-sm-4">Patente</dt><dd class="col-sm-8" id="egresoPatente"></dd>
-                    <dt class="col-sm-4">Empresa</dt><dd class="col-sm-8" id="egresoEmpresa"></dd>
-                    <dt class="col-sm-4">Fecha de ingreso</dt><dd class="col-sm-8" id="egresoFecha"></dd>
+                    <dt class="col-sm-4">Registro</dt><dd class="col-sm-8" id="<%= accion %>Ingreso"></dd>
+                    <dt class="col-sm-4">Persona</dt><dd class="col-sm-8" id="<%= accion %>Persona"></dd>
+                    <dt class="col-sm-4">Patente</dt><dd class="col-sm-8" id="<%= accion %>Patente"></dd>
+                    <dt class="col-sm-4">Empresa</dt><dd class="col-sm-8" id="<%= accion %>Empresa"></dd>
+                    <dt class="col-sm-4"><%= etiquetaFecha %></dt><dd class="col-sm-8" id="<%= accion %>Fecha"></dd>
                 </dl>
-                <p class="small text-muted mb-0">La salida se registrará con la fecha y hora actuales.</p>
+                <p class="small text-muted mb-0"><%= aviso %></p>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-danger" id="confirmarEgreso">Confirmar egreso</button>
+                <button type="button" class="btn btn-<%= color %>" id="confirmar<%= titulo %>">Confirmar <%= accion %></button>
             </div>
         </div>
     </div>
 </div>
-<script src="/assets/js/ingresosListado.js?v=egresos-1"></script>
+<% } %>
+<script src="/assets/js/ingresosListado.js?v=en-espera-1"></script>
 <%- include('partials/footer') %>
