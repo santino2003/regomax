@@ -9,14 +9,17 @@ const { loadModule } = require('../test-support/loadModule');
 const { balanzasConfig } = require('../src/config/balanzas');
 const { createBalanzaService } = require('../src/services/balanzaService');
 const { attachBalanzaWebSocket } = require('../src/services/balanzaWebSocket');
+const { authenticateBalanzaViewer } = require('../src/middleware/balanzaWebSocketAuth');
 
 async function contexto(t, env = {}) {
   let time = Date.parse('2026-12-26T15:32:04.739Z');
   const config = balanzasConfig({ REGOMAX_TOKEN: 'secreto-prueba', BALANZAS_IDS: 'BALANZA-01,BALANZA-02', NODE_ENV: 'production', ...env });
   const service = createBalanzaService(config, { now: () => time });
+  const userExpires = Math.floor(time / 1000) + 60;
   // Se ejercita el middleware existente sin cargar .env, bcrypt ni credenciales reales.
   const auth = loadModule('src/middleware/auth.js', {
-    '../utils/hash': { verifyToken: token => token === 'jwt-prueba' ? { username: 'operador' } : null }
+    '../utils/hash': { verifyToken: token => token === 'jwt-prueba' && time < userExpires * 1000
+      ? { username: 'operador', exp: userExpires } : null }
   });
   const { createBalanzaRoutes } = loadModule('src/routes/balanzaRoutes.js', { '../middleware/auth': auth });
   const app = express();
@@ -25,6 +28,8 @@ async function contexto(t, env = {}) {
   const server = http.createServer(app);
   const logs = [];
   const transport = attachBalanzaWebSocket(server, service, config, {
+    now: () => time,
+    authenticateViewer: req => authenticateBalanzaViewer(req, auth.verifyToken),
     logger: { info: message => logs.push(message), warn: message => logs.push(message) }
   });
   t.after(async () => {
@@ -40,6 +45,23 @@ async function contexto(t, env = {}) {
     await once(client, 'open');
     const [peer] = await connected;
     return { client, peer };
+  }
+  async function viewer() {
+    const connected = once(transport.viewers, 'connection');
+    const client = new WebSocket(`ws://127.0.0.1:${port}/api/balanzas/live`, {
+      headers: { Cookie: 'token=jwt-prueba', Origin: `http://127.0.0.1:${port}` }
+    });
+    const messages = [];
+    const waiting = [];
+    client.on('message', data => {
+      const message = JSON.parse(data.toString());
+      const resolve = waiting.shift();
+      if (resolve) resolve(message);
+      else messages.push(message);
+    });
+    await once(client, 'open');
+    const [peer] = await connected;
+    return { client, peer, next: () => messages.length ? Promise.resolve(messages.shift()) : new Promise(resolve => waiting.push(resolve)) };
   }
   async function send(socket, changes = {}) {
     const message = once(socket.peer, 'message');
@@ -63,7 +85,7 @@ async function contexto(t, env = {}) {
   }
   function rejected(headers = {}, path = '/api/balanzas') {
     return new Promise((resolve, reject) => {
-      const client = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+      const client = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { Origin: `http://127.0.0.1:${port}`, ...headers } });
       client.on('error', () => {});
       client.once('open', () => { client.terminate(); reject(new Error('Handshake aceptado inesperadamente')); });
       client.once('unexpected-response', (req, res) => {
@@ -73,7 +95,7 @@ async function contexto(t, env = {}) {
       });
     });
   }
-  return { service, transport, config, logs, connect, send, disconnect, request, rejected, advance: ms => { time += ms; } };
+  return { service, transport, config, logs, connect, viewer, send, disconnect, request, rejected, advance: ms => { time += ms; } };
 }
 
 test('WebSocket balanzas: autentica y recibe datos en el mismo puerto que la API protegida', { timeout: 10000 }, async t => {
@@ -175,4 +197,75 @@ test('WebSocket balanzas: marca desconectado al agente que no responde al heartb
   await closed;
   assert.equal(f.service.get('BALANZA-01').connected, false);
   assert.ok(f.logs.some(message => message.includes('Balanza desconectada')));
+});
+
+test('Vista WebSocket: autentica con la sesión y recibe estado inicial, lecturas y desconexión sin consultas REST', { timeout: 10000 }, async t => {
+  const f = await contexto(t);
+  const viewer = await f.viewer();
+  const initial = await viewer.next();
+  assert.equal(initial.type, 'balanzas');
+  assert.equal(initial.maxAgeMs, 5000);
+  assert.equal(initial.balanzas[0].connected, false);
+  assert.equal(initial.balanzas[0].fresh, false);
+  assert.equal(JSON.stringify(initial).includes(f.config.token), false);
+  const agent = await f.connect();
+  await f.send(agent);
+  const received = await viewer.next();
+  assert.equal(received.balanzas[0].trama, '\u000210 000980000000');
+  assert.equal(received.balanzas[0].connected, true);
+  f.advance(500);
+  await f.send(agent, { trama: '\u000210 000000000000' });
+  assert.equal((await viewer.next()).balanzas[0].trama, '\u000210 000000000000');
+  await f.disconnect(agent);
+  assert.equal((await viewer.next()).balanzas[0].connected, false);
+  const reconnected = await f.connect();
+  f.advance(500);
+  await f.send(reconnected);
+  assert.equal((await viewer.next()).balanzas[0].connected, true);
+});
+
+test('Vista WebSocket: rechaza sesiones inválidas, el secreto del agente y orígenes ajenos', { timeout: 10000 }, async t => {
+  const f = await contexto(t);
+  const path = '/api/balanzas/live';
+  for (const headers of [{}, { Cookie: 'token=invalido' }, { Authorization: 'Bearer secreto-prueba' }]) {
+    assert.equal(await f.rejected(headers, path), 401);
+  }
+  assert.equal(await f.rejected({ Cookie: 'token=jwt-prueba', Origin: 'https://ajeno.example' }, path), 403);
+  assert.equal(await f.rejected({ Cookie: 'token=jwt-prueba', Origin: '' }, path), 403);
+  assert.equal(f.transport.viewers.clients.size, 0);
+});
+
+test('Vista WebSocket: comunica el vencimiento aunque el agente siga conectado sin enviar lecturas', { timeout: 10000 }, async t => {
+  const f = await contexto(t, { BALANZAS_MAX_AGE_MS: '100' });
+  const viewer = await f.viewer();
+  await viewer.next();
+  const agent = await f.connect();
+  await f.send(agent);
+  assert.equal((await viewer.next()).balanzas[0].fresh, true);
+  f.advance(100);
+  const stale = await viewer.next();
+  assert.equal(stale.balanzas[0].fresh, false);
+  assert.equal(stale.balanzas[0].trama, null);
+  assert.equal(stale.balanzas[0].connected, true);
+});
+
+test('Vista WebSocket: cierra la conexión de usuario al vencer su JWT', { timeout: 10000 }, async t => {
+  const f = await contexto(t);
+  const viewer = await f.viewer();
+  await viewer.next();
+  const agent = await f.connect();
+  const closed = once(viewer.client, 'close');
+  f.advance(60000);
+  await f.send(agent);
+  assert.equal((await closed)[0], 1008);
+});
+
+test('Vista WebSocket: la conexión de consulta no permite publicar lecturas', { timeout: 10000 }, async t => {
+  const f = await contexto(t);
+  const viewer = await f.viewer();
+  await viewer.next();
+  const closed = once(viewer.client, 'close');
+  viewer.client.send(JSON.stringify({ balanzaId: 'BALANZA-01', trama: 'inventada' }));
+  assert.equal((await closed)[0], 1008);
+  assert.equal(f.service.get('BALANZA-01').timestamp, null);
 });

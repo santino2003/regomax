@@ -1,17 +1,18 @@
-// Consulta de la vista preliminar de balanzas.
+// Recepción de lecturas por WebSocket usando la cookie de sesión del usuario.
 document.addEventListener('DOMContentLoaded', () => {
     const panel = document.getElementById('balanzas-panel');
     if (!panel) return;
 
     const list = document.getElementById('balanzas-list');
     const message = document.getElementById('balanzas-message');
-    const maxAgeMs = Number(panel.dataset.maxAgeMs) || 5000;
     const dateFormat = new Intl.DateTimeFormat('es-AR', {
         dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Argentina/Buenos_Aires'
     });
     let readings = [];
-    let nextPoll;
-    let controller;
+    let socket;
+    let reconnectTimer;
+    let handshakeTimer;
+    let reconnectDelay = 1000;
     let stopped = false;
 
     function element(tag, className, text) {
@@ -54,49 +55,65 @@ document.addEventListener('DOMContentLoaded', () => {
         list.replaceChildren(...cards);
     }
 
-    async function poll() {
-        if (stopped || document.hidden || controller) return;
-        controller = new AbortController();
-        const requestStart = performance.now();
-        const timeout = setTimeout(() => controller?.abort(), 3000);
-        try {
-            const response = await fetch('/api/balanzas', {
-                credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-                headers: { Accept: 'application/json' }
-            });
-            if (response.status === 401 || response.status === 403) {
-                stopped = true;
-                throw new Error('La sesión no permite consultar las balanzas. Volvé a iniciar sesión.');
-            }
-            if (!response.ok) throw new Error('No se pudo consultar la balanza. Reintentando automáticamente…');
-            const data = await response.json();
-            if (!Array.isArray(data)) throw new Error('La respuesta de balanzas no es válida. Reintentando…');
-            // Usar el reloj del servidor evita depender de la hora configurada en la PC.
-            // Date tiene precisión de segundos: sumar uno para vencer siempre de forma conservadora.
-            const serverTime = Date.parse(response.headers.get('Date')) + 1000;
-            readings = data.map(reading => {
-                const oldestTime = Math.min(Date.parse(reading.timestamp), Date.parse(reading.receivedAt));
-                const age = Number.isFinite(serverTime) && Number.isFinite(oldestTime)
-                    ? Math.max(0, serverTime - oldestTime) : maxAgeMs;
-                return { ...reading, expiresAt: requestStart + Math.max(0, maxAgeMs - age) };
-            });
-            message.textContent = readings.length ? 'Estado de las balanzas autorizadas.' : 'No hay balanzas configuradas.';
-            message.className = 'small text-muted mb-3';
-            render();
-        } catch (error) {
-            readings = [];
-            list.replaceChildren();
-            message.textContent = error.name === 'AbortError'
-                ? 'La consulta demoró demasiado. Reintentando automáticamente…' : error.message;
-            message.className = 'small text-danger mb-3';
-        } finally {
-            clearTimeout(timeout);
-            controller = null;
-            if (!stopped && !document.hidden) nextPoll = setTimeout(poll, 1000);
-        }
+    function clearReadings(text) {
+        readings = [];
+        list.replaceChildren();
+        message.textContent = text;
+        message.className = 'small text-muted mb-3';
     }
 
-    // Retirar la trama al vencer, incluso si la siguiente consulta todavía está en curso.
+    function connect() {
+        if (stopped || document.hidden || socket) return;
+        clearTimeout(reconnectTimer);
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const activeSocket = new WebSocket(`${protocol}//${window.location.host}/api/balanzas/live`);
+        socket = activeSocket;
+        handshakeTimer = setTimeout(() => activeSocket.close(), 10000);
+
+        activeSocket.addEventListener('message', event => {
+            if (socket !== activeSocket) return;
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type !== 'balanzas' || !Array.isArray(data.balanzas)
+                    || !Number.isFinite(data.serverTime) || !Number.isFinite(data.maxAgeMs) || data.maxAgeMs <= 0) {
+                    throw new Error('Mensaje inválido');
+                }
+                clearTimeout(handshakeTimer);
+                reconnectDelay = 1000;
+                // El servidor envía su hora para no depender del reloj de la PC.
+                const receivedTime = performance.now();
+                readings = data.balanzas.map(reading => {
+                    const oldestTime = Math.min(Date.parse(reading.timestamp), Date.parse(reading.receivedAt));
+                    const age = Number.isFinite(oldestTime) ? Math.max(0, data.serverTime - oldestTime) : data.maxAgeMs;
+                    return { ...reading, expiresAt: receivedTime + Math.max(0, data.maxAgeMs - age) };
+                });
+                message.textContent = readings.length ? 'Conectado · recibiendo actualizaciones en tiempo real.' : 'No hay balanzas configuradas.';
+                message.className = 'small text-muted mb-3';
+                render();
+            } catch {
+                clearReadings('No se pudieron recibir las lecturas. Reconectando…');
+                activeSocket.close();
+            }
+        });
+        activeSocket.addEventListener('error', () => {
+            if (socket === activeSocket) clearReadings('No se pudo conectar. Verificá la conexión y tu sesión.');
+        });
+        activeSocket.addEventListener('close', event => {
+            if (socket !== activeSocket) return;
+            clearTimeout(handshakeTimer);
+            socket = null;
+            if (event.code === 1008) stopped = true;
+            clearReadings(stopped
+                ? 'La sesión venció. Volvé a iniciar sesión.'
+                : 'Conexión interrumpida. Reconectando automáticamente…');
+            if (!stopped && !document.hidden) {
+                reconnectTimer = setTimeout(connect, reconnectDelay);
+                reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+            }
+        });
+    }
+
+    // Reloj local de vencimiento; no hace consultas HTTP ni envía lecturas.
     const expirationTimer = setInterval(() => {
         let changed = false;
         for (const reading of readings) {
@@ -110,18 +127,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 250);
 
     document.addEventListener('visibilitychange', () => {
-        clearTimeout(nextPoll);
-        readings = [];
-        list.replaceChildren();
-        message.textContent = 'Consultando balanzas…';
-        controller?.abort();
-        if (!document.hidden) poll();
+        clearTimeout(reconnectTimer);
+        clearTimeout(handshakeTimer);
+        const previous = socket;
+        socket = null;
+        previous?.close();
+        clearReadings('Conectando con las balanzas…');
+        if (!document.hidden) connect();
     });
     window.addEventListener('pagehide', () => {
         stopped = true;
-        clearTimeout(nextPoll);
+        clearTimeout(reconnectTimer);
+        clearTimeout(handshakeTimer);
         clearInterval(expirationTimer);
-        controller?.abort();
+        socket?.close();
     });
-    poll();
+    connect();
 });

@@ -95,15 +95,25 @@ consulta individual debe dar 503 aunque el WebSocket continúe conectado.
 ## Vista preliminar de balanzas
 
 La vista `/balanzas` está disponible desde **Inicio → Producción → Balanzas**
-para los usuarios autenticados e incluye un enlace para volver al inicio. Consulta
-`GET /api/balanzas` cada segundo usando la sesión existente y muestra cada
+para los usuarios autenticados e incluye un enlace para volver al inicio. Abre
+un WebSocket en `/api/balanzas/live`, en el mismo servidor y puerto, usando la
+cookie JWT de sesión. Recibe un estado inicial y actualizaciones enviadas por el
+backend al aceptar lecturas, detectar desconexiones o vencer datos. Muestra cada
 identificador, conexión, vigencia, trama y fechas en hora argentina. Los
 caracteres de control de la trama se muestran escapados (STX como `\u0002`).
 La trama no se convierte a kilogramos.
 
-Las lecturas vencidas se ocultan también entre consultas; ante errores de red
-se retiran las lecturas y se reintenta automáticamente. Las consultas se pausan
-al ocultar la pestaña. No se envía el secreto del agente al navegador.
+La vista no realiza polling REST ni envía lecturas mediante POST. Las lecturas
+vencidas también se ocultan mediante un reloj local. Ante cortes de red se
+retiran las lecturas y se reconecta con espera creciente de uno a treinta
+segundos. Al ocultar la pestaña se cierra la conexión de consulta; al volver se
+abre otra con un estado inicial actualizado.
+
+El WebSocket de consulta valida el JWT con el middleware existente y exige un
+origen del mismo host o incluido en `CORS_ORIGIN`. Es de sólo lectura y se cierra
+al detectar el vencimiento del JWT. El secreto del agente no autentica esta
+conexión y nunca se envía al navegador. `/api/balanzas` conserva su contrato
+WebSocket para el agente y la API REST sigue disponible para consultas manuales.
 
 ## Operación y pruebas
 
@@ -126,4 +136,6 @@ por HTTP y WebSocket. Usan secretos ficticios y un verificador de JWT simulado
 para ejercitar el middleware existente; no cargan el servidor principal, la
 base de datos ni el agente físico. Cubren handshake, recepción, actualizaciones,
 validación, vencimiento, API protegida, desconexión, reconexión, tamaño máximo
-y ping/pong. No se desplegó automáticamente.
+y ping/pong. También cubren el WebSocket de la vista: sesión, origen, estado
+inicial, actualizaciones, vencimiento y conexión de sólo lectura. No se desplegó
+automáticamente.

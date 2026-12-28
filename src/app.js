@@ -170,7 +170,7 @@ const PORT = process.env.PORT || 3000;
 
 // Iniciar servidor
 const server = createServer(app);
-attachBalanzaWebSocket(server, balanzaService, balanzasOptions);
+attachBalanzaWebSocket(server, balanzaService, balanzasOptions, { origins: allowedOrigins });
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en puerto ${PORT}`);
 });
