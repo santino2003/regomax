@@ -1,0 +1,25 @@
+.balanza-card {
+    height: 100%;
+    border: 1px solid #dee2e6;
+    border-radius: 8px;
+    padding: 16px;
+    min-width: 0;
+}
+
+.balanza-trama {
+    display: block;
+    background: var(--light-gray);
+    color: #212529;
+    border-radius: 6px;
+    padding: 12px;
+    margin: 12px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 1.1rem;
+}
+
+.balanza-times {
+    font-size: 0.8rem;
+    color: #6c757d;
+    overflow-wrap: anywhere;
+}

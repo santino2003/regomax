@@ -19,6 +19,7 @@ const maquinaController = require('../controllers/maquinaController');
 const fallaParadaController = require('../controllers/fallaParadaController');
 const fallaController = require('../controllers/fallaController');
 const historialService = require('../services/historialService');
+const { balanzasConfig } = require('../config/balanzas');
 // Importar utilidades de fecha para compartir en todas las vistas
 const fechaUtils = require('../utils/fecha');
 
@@ -57,6 +58,13 @@ router.get('/', (req, res) => {
 // Ruta para login
 router.get('/login', (req, res) => {
     res.sendFile(path.join(__dirname, '../../public/login.html'));
+});
+
+router.get('/balanzas', [authMiddleware.verifyToken, noCacheMiddleware], (req, res) => {
+    res.render('balanzas', {
+        username: req.user.username,
+        balanzasMaxAgeMs: balanzasConfig().maxAgeMs
+    });
 });
 
 // Ruta para home - añadiendo noCacheMiddleware y obteniendo acciones recientes

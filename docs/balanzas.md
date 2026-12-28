@@ -92,13 +92,26 @@ la balanza transmitiendo, verificar HTTP 200, `connected: true`, `fresh: true`,
 fechas actuales y `trama` real. Tras cinco segundos sin nuevas lecturas, la
 consulta individual debe dar 503 aunque el WebSocket continúe conectado.
 
+## Vista preliminar de balanzas
+
+La vista `/balanzas` está disponible desde **Inicio → Producción → Balanzas**
+para los usuarios autenticados e incluye un enlace para volver al inicio. Consulta
+`GET /api/balanzas` cada segundo usando la sesión existente y muestra cada
+identificador, conexión, vigencia, trama y fechas en hora argentina. Los
+caracteres de control de la trama se muestran escapados (STX como `\u0002`).
+La trama no se convierte a kilogramos.
+
+Las lecturas vencidas se ocultan también entre consultas; ante errores de red
+se retiran las lecturas y se reintenta automáticamente. Las consultas se pausan
+al ocultar la pestaña. No se envía el secreto del agente al navegador.
+
 ## Operación y pruebas
 
 Este MVP requiere **una única instancia/réplica del backend**. La última lectura
 se almacena en un Map local al proceso; un reinicio o despliegue la pierde y las
 consultas devuelven 503 hasta que el agente se reconecte y envíe datos nuevos.
 Múltiples réplicas o procesos pueden mostrar estados distintos. No se agrega
-MySQL, Redis, historial de pesos, interfaces ni registros de pesajes.
+MySQL, Redis, historial de pesos ni registros de pesajes.
 
 Se agregaron pruebas con `node:test`, sin ejecutarlas por indicación del usuario:
 
