@@ -114,6 +114,9 @@ test('WebSocket balanzas: autentica y recibe datos en el mismo puerto que la API
   assert.equal(result.status, 200);
   assert.equal(result.data.connected, true);
   assert.equal(result.data.trama, '\u000210 000980000000');
+  assert.equal(result.data.pesoKg, 980);
+  assert.equal(result.data.taraKg, 0);
+  assert.equal(result.data.puedeConfirmar, true);
   assert.equal(result.headers['cache-control'], 'no-store');
   assert.equal((await f.request('/api/balanzas', { Cookie: 'token=jwt-prueba' })).status, 200);
   f.advance(500);
@@ -123,6 +126,8 @@ test('WebSocket balanzas: autentica y recibe datos en el mismo puerto que la API
   const stale = await f.request('/api/balanzas/BALANZA-01/peso');
   assert.equal(stale.status, 503);
   assert.equal(stale.data.trama, null);
+  assert.equal(stale.data.pesoKg, null);
+  assert.equal(stale.data.puedeConfirmar, false);
   assert.equal(stale.data.connected, true);
   assert.equal((await f.request()).data[0].trama, null);
   assert.ok(f.logs.every(message => !message.includes(f.config.token)));
@@ -212,6 +217,8 @@ test('Vista WebSocket: autentica con la sesión y recibe estado inicial, lectura
   await f.send(agent);
   const received = await viewer.next();
   assert.equal(received.balanzas[0].trama, '\u000210 000980000000');
+  assert.equal(received.balanzas[0].pesoKg, 980);
+  assert.equal(received.balanzas[0].puedeConfirmar, true);
   assert.equal(received.balanzas[0].connected, true);
   f.advance(500);
   await f.send(agent, { trama: '\u000210 000000000000' });
@@ -268,4 +275,23 @@ test('Vista WebSocket: la conexión de consulta no permite publicar lecturas', {
   viewer.client.send(JSON.stringify({ balanzaId: 'BALANZA-01', trama: 'inventada' }));
   assert.equal((await closed)[0], 1008);
   assert.equal(f.service.get('BALANZA-01').timestamp, null);
+});
+
+test('Vista WebSocket: transmite los estados inseguros y bloquea la confirmación también en REST', { timeout: 10000 }, async t => {
+  const f = await contexto(t);
+  const viewer = await f.viewer();
+  await viewer.next();
+  const agent = await f.connect();
+  await f.send(agent, { trama: '\u00021?(000980000120\r\n' });
+  const reading = (await viewer.next()).balanzas[0];
+  assert.equal(reading.pesoKg, -980);
+  assert.equal(reading.taraKg, 120);
+  assert.equal(reading.estable, false);
+  assert.equal(reading.fueraDeRango, true);
+  assert.equal(reading.tipoPeso, 'neto');
+  assert.equal(reading.teclaAD, true);
+  assert.equal(reading.puedeConfirmar, false);
+  const api = await f.request('/api/balanzas/BALANZA-01/peso');
+  assert.equal(api.status, 200, 'El estado sigue siendo consultable aunque no permita confirmar');
+  assert.equal(api.data.puedeConfirmar, false);
 });

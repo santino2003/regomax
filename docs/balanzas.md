@@ -31,8 +31,9 @@ con o sin tres decimales, como lo envía el agente. Se descartan lecturas vencid
 excesivamente futuras, anteriores o iguales a la última aceptada. Repetir un
 timestamp no renueva su vigencia. El agente debe tener su reloj sincronizado.
 
-Se conserva la trama original, incluido STX, sin calcular kilogramos ni asumir
-posiciones. Una trama de peso cero real se conserva como cualquier otra trama.
+Se conserva la trama original, incluido STX, y se interpreta con el protocolo
+Moretti W180-T indicado a continuación. Una trama de peso cero real se conserva
+como cualquier otra trama.
 Los mensajes inválidos se descartan sin sustituir la última lectura; las
 advertencias se limitan globalmente a una cada 30 segundos. Los mensajes que
 superan el límite de tamaño cierran la conexión WebSocket con código 1009.
@@ -45,6 +46,42 @@ de recepción**. Una conexión abierta que sólo responde pings puede tener
 `connected: true` y `fresh: false`. La desconexión no inventa un peso cero; una
 lectura recibida antes de desconectar sólo se puede consultar hasta que venza.
 
+## Protocolo Moretti W180-T
+
+Equipo confirmado por el usuario: Moretti W180-T, serie 202947; RS232 a 9600
+baudios, 7E2. El parser usa el contrato oficial aportado por el usuario:
+
+```text
+[STX][A][B][C][PESO:6][TARA:6][CR][LF]
+```
+
+Se admiten la trama completa de 18 caracteres y el cuerpo de 16 caracteres
+cuando el agente ya retiró CR/LF. No se recortan otros espacios: C puede ser un
+espacio. Peso y tara deben tener exactamente seis dígitos ASCII; se rechazan
+tramas incompletas, concatenadas o con campos malformados.
+
+El byte B se interpreta mediante máscaras: `0x01` indica peso neto (sin ese bit,
+bruto), `0x02` indica peso negativo, `0x04` indica fuera de rango y `0x08` indica
+fuera de equilibrio. El byte C usa `0x08` para la tecla AD. No se comparan
+códigos completos de estado, por lo que los bits pueden combinarse.
+
+El factor de conversión se mantiene fijo en **1**, validado físicamente por el
+usuario con 980 y 960 kg: `000980` son 980 kg y `000960` son 960 kg. No se
+infieren decimales del byte A. El signo de B se aplica al peso; la tara es un
+campo independiente y no se vuelve a restar del peso neto transmitido.
+
+Se devuelven `pesoKg`, `taraKg`, `estable`, `negativo`, `fueraDeRango`,
+`tipoPeso` (`neto` o `bruto`) y `teclaAD`. Cuando no hay lectura vigente, estos
+campos son `null`, sin sustituirlos por cero.
+
+`puedeConfirmar` sólo es `true` con una lectura vigente, una conexión activa,
+peso estable y dentro de rango. AD no confirma por sí sola ni evita estos
+controles. El método del servicio `requireConfirmableReading(id)` vuelve a
+validar el estado actual y devuelve la lectura apta, o lanza un error con
+`statusCode: 409` (404 para una balanza inexistente). El futuro flujo de pesajes
+debe invocarlo al confirmar, sin confiar en datos ni flags del navegador.
+Este MVP sigue sin crear registros ni incorporar una acción de confirmación.
+
 ## API REST
 
 Las dos rutas requieren la autenticación JWT existente de Regomax, por cookie
@@ -53,7 +90,8 @@ Todas las respuestas de estado llevan `Cache-Control: no-store`.
 
 `GET /api/balanzas` devuelve un array con todas las balanzas autorizadas,
 incluso las que nunca transmitieron. Cada entrada incluye `balanzaId`,
-`connected`, `fresh`, `trama`, `timestamp` y `receivedAt`.
+`connected`, `fresh`, `trama`, `timestamp`, `receivedAt`, los campos interpretados
+del protocolo y `puedeConfirmar`.
 
 `GET /api/balanzas/:id/peso` devuelve HTTP 200 cuando hay una lectura reciente:
 
@@ -62,6 +100,14 @@ incluso las que nunca transmitieron. Cada entrada incluye `balanzaId`,
   "balanzaId": "BALANZA-01",
   "connected": true,
   "fresh": true,
+  "pesoKg": 980,
+  "taraKg": 0,
+  "estable": true,
+  "negativo": false,
+  "fueraDeRango": false,
+  "tipoPeso": "bruto",
+  "teclaAD": false,
+  "puedeConfirmar": true,
   "trama": "\u000210 000980000000",
   "timestamp": "2026-12-26T15:32:04.739Z",
   "receivedAt": "2026-12-26T15:32:04.800Z"
@@ -69,7 +115,8 @@ incluso las que nunca transmitieron. Cada entrada incluye `balanzaId`,
 ```
 
 Devuelve 404 para identificadores no autorizados y 503 si nunca llegó una lectura
-o ya venció. En el 503 se incluyen el estado y un mensaje; `trama` es `null`.
+o ya venció. En el 503 se incluyen el estado y un mensaje; `trama`, peso, tara
+y los estados del protocolo son `null`, y `puedeConfirmar` es `false`.
 El listado también oculta las tramas vencidas. `timestamp` y `receivedAt` pueden
 conservar las fechas de la última lectura como diagnóstico, sin presentarla
 como actual. Antes de la primera lectura, ambas fechas son `null`.
@@ -101,7 +148,10 @@ cookie JWT de sesión. Recibe un estado inicial y actualizaciones enviadas por e
 backend al aceptar lecturas, detectar desconexiones o vencer datos. Muestra cada
 identificador, conexión, vigencia, trama y fechas en hora argentina. Los
 caracteres de control de la trama se muestran escapados (STX como `\u0002`).
-La trama no se convierte a kilogramos.
+El peso principal y la tara se muestran en kg; también se indican tipo de peso,
+equilibrio, rango, signo, tecla AD y si la lectura permite confirmar. Los valores
+de peso y tara se ocultan al vencer. Esta vista sigue siendo preliminar y no
+incluye una acción para registrar pesajes.
 
 La vista no realiza polling REST ni envía lecturas mediante POST. Las lecturas
 vencidas también se ocultan mediante un reloj local. Ante cortes de red se
@@ -126,7 +176,7 @@ MySQL, Redis, historial de pesos ni registros de pesajes.
 Se agregaron pruebas con `node:test`, sin ejecutarlas por indicación del usuario:
 
 ```bash
-node --test tests/balanzaService.test.js tests/balanzaWebSocket.test.js
+node --test tests/morettiW180T.test.js tests/balanzaService.test.js tests/balanzaWebSocket.test.js
 # Suite completa, cuando corresponda:
 npm test
 ```
@@ -139,3 +189,8 @@ validación, vencimiento, API protegida, desconexión, reconexión, tamaño máx
 y ping/pong. También cubren el WebSocket de la vista: sesión, origen, estado
 inicial, actualizaciones, vencimiento y conexión de sólo lectura. No se desplegó
 automáticamente.
+
+Las pruebas unitarias del parser cubren los valores físicamente validados de
+980 y 960 kg, cero, tara, máscaras individuales y combinadas, signo, neto/bruto,
+AD y tramas inválidas. Las del servicio comprueban que no se permita confirmar
+una lectura vencida, desconectada, fuera de rango o fuera de equilibrio.

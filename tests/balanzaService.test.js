@@ -16,16 +16,19 @@ function contexto(env = {}) {
     send: (changes = {}, socket = client) => service.receive(Buffer.from(JSON.stringify(reading(changes))), socket) };
 }
 
-test('Balanzas: conserva la trama y las fechas sin interpretar kilogramos, y actualiza sólo la última lectura', () => {
+test('Balanzas: conserva la trama, interpreta kilogramos y actualiza sólo la última lectura', () => {
   const f = contexto();
   assert.equal(f.send(), null);
   assert.deepEqual(f.service.get('BALANZA-01'), {
     balanzaId: 'BALANZA-01', connected: true, fresh: true,
+    pesoKg: 980, taraKg: 0, estable: true, negativo: false, fueraDeRango: false,
+    tipoPeso: 'bruto', teclaAD: false, puedeConfirmar: true,
     trama: '\u000210 000980000000', timestamp: f.reading().timestamp, receivedAt: f.reading().timestamp
   });
   f.advance(500);
   assert.equal(f.send({ trama: '\u000210 000000000000' }), null);
   assert.equal(f.service.get('BALANZA-01').trama, '\u000210 000000000000');
+  assert.equal(f.service.get('BALANZA-01').pesoKg, 0);
   assert.equal(f.service.list().length, 2);
   assert.equal(f.service.get('desconocida'), null);
 });
@@ -65,6 +68,9 @@ test('Balanzas: rechaza lecturas vencidas, futuras, antiguas y duplicadas sin re
   f.advance(4000);
   assert.deepEqual({ fresh: f.service.get('BALANZA-01').fresh, trama: f.service.get('BALANZA-01').trama }, { fresh: false, trama: null });
   assert.equal(f.service.get('BALANZA-01').connected, true);
+  assert.equal(f.service.get('BALANZA-01').pesoKg, null);
+  assert.equal(f.service.get('BALANZA-01').taraKg, null);
+  assert.equal(f.service.get('BALANZA-01').puedeConfirmar, false);
 });
 
 test('Balanzas: la antigüedad de origen también limita la vigencia y se puede configurar', () => {
@@ -105,4 +111,52 @@ test('Balanzas: valida la configuración sin incluir secretos en los errores', (
   }
   assert.throws(() => balanzasConfig({ BALANZAS_IDS: '../balanza' }), /identificador inválido/);
   assert.deepEqual(balanzasConfig({ BALANZAS_IDS: 'BALANZA-01, BALANZA-01' }).ids, ['BALANZA-01']);
+});
+
+test('Balanzas: una trama malformada no reemplaza la última lectura válida ni renueva su vigencia', () => {
+  const f = contexto();
+  f.send();
+  const original = f.service.get('BALANZA-01');
+  f.advance(500);
+  assert.ok(f.send({ trama: '\u000210 00098000x000' }));
+  assert.deepEqual(f.service.get('BALANZA-01'), original);
+});
+
+test('Balanzas: requiere una lectura vigente, conectada, estable y dentro de rango para confirmar', () => {
+  const f = contexto();
+  assert.throws(() => f.service.requireConfirmableReading('OTRA'), { statusCode: 404 });
+  assert.throws(() => f.service.requireConfirmableReading('BALANZA-01'), { statusCode: 409 });
+  f.send();
+  assert.equal(f.service.requireConfirmableReading('BALANZA-01').pesoKg, 980);
+  f.advance(5000);
+  assert.throws(() => f.service.requireConfirmableReading('BALANZA-01'), /vencida/);
+  assert.equal(f.service.get('BALANZA-01').puedeConfirmar, false);
+  f.send();
+  f.service.disconnect(f.client);
+  assert.throws(() => f.service.requireConfirmableReading('BALANZA-01'), /desconectada/);
+  assert.equal(f.service.get('BALANZA-01').puedeConfirmar, false);
+});
+
+test('Balanzas: rechaza confirmar estados inseguros, incluida AD, y vuelve a habilitar al recuperarse', () => {
+  const f = contexto();
+  f.send();
+  for (const [trama, reason] of [
+    ['\u000214 000980000000', /fuera de rango/],
+    ['\u000218 000980000000', /fuera de equilibrio/],
+    ['\u000218(000980000000', /fuera de equilibrio/],
+    ['\u00021<(000980000000', /fuera de rango/]
+  ]) {
+    f.advance(500);
+    assert.equal(f.send({ trama }), null);
+    assert.equal(f.service.get('BALANZA-01').puedeConfirmar, false);
+    assert.throws(() => f.service.requireConfirmableReading('BALANZA-01'), reason);
+  }
+  f.advance(500);
+  f.send({ trama: '\u000213(000960000100\r\n' });
+  const recovered = f.service.requireConfirmableReading('BALANZA-01');
+  assert.equal(recovered.pesoKg, -960);
+  assert.equal(recovered.taraKg, 100);
+  assert.equal(recovered.tipoPeso, 'neto');
+  assert.equal(recovered.teclaAD, true);
+  assert.equal(recovered.puedeConfirmar, true);
 });

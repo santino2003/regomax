@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const dateFormat = new Intl.DateTimeFormat('es-AR', {
         dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Argentina/Buenos_Aires'
     });
+    const weightFormat = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
     let readings = [];
     let socket;
     let reconnectTimer;
@@ -41,6 +42,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? (reading.connected ? 'Lectura reciente' : 'Última lectura reciente · conexión cerrada')
                 : (reading.timestamp ? 'Sin datos recientes' : 'Esperando primera lectura');
             card.append(heading, element('p', `small mt-2 mb-0 ${fresh ? 'text-success' : 'text-muted'}`, status));
+            card.append(element('div', 'balanza-peso', fresh && Number.isFinite(reading.pesoKg)
+                ? `${weightFormat.format(reading.pesoKg)} kg` : 'Sin peso vigente'));
+            if (fresh) {
+                card.append(element('p', 'small mb-2', `Peso ${reading.tipoPeso} · Tara: ${weightFormat.format(reading.taraKg)} kg`));
+                const flags = element('div', 'd-flex flex-wrap gap-2 mb-2', '');
+                flags.append(element('span', `badge ${reading.estable ? 'bg-success' : 'bg-warning text-dark'}`,
+                    reading.estable ? 'Estable' : 'Fuera de equilibrio'));
+                if (reading.fueraDeRango) flags.append(element('span', 'badge bg-danger', 'Fuera de rango'));
+                if (reading.negativo) flags.append(element('span', 'badge bg-secondary', 'Negativo'));
+                if (reading.teclaAD) flags.append(element('span', 'badge bg-info text-dark', 'Tecla AD'));
+                card.append(flags);
+            }
+            const canConfirm = fresh && reading.puedeConfirmar === true;
+            const blockedReason = !fresh ? 'lectura ausente o vencida'
+                : !reading.connected ? 'balanza desconectada'
+                : reading.fueraDeRango ? 'peso fuera de rango'
+                : !reading.estable ? 'peso fuera de equilibrio' : 'lectura no habilitada';
+            card.append(element('p', `small mb-2 ${canConfirm ? 'text-success' : 'text-danger'}`,
+                canConfirm ? 'Lectura apta para confirmar' : `No se puede confirmar: ${blockedReason}`));
             // textContent evita interpretar la trama como HTML; JSON hace visible el STX como \u0002.
             card.append(element('code', 'balanza-trama', fresh && typeof reading.trama === 'string'
                 ? JSON.stringify(reading.trama).slice(1, -1)
@@ -120,6 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (reading.fresh && performance.now() >= reading.expiresAt) {
                 reading.fresh = false;
                 reading.trama = null;
+                reading.pesoKg = null;
+                reading.taraKg = null;
+                reading.puedeConfirmar = false;
                 changed = true;
             }
         }
