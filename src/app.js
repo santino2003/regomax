@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const cookieParser = require('cookie-parser');
+const { createServer } = require('node:http');
 require('dotenv').config();
 
 // Usar siempre la zona de Argentina, aunque el hosting defina otra TZ.
@@ -48,6 +49,12 @@ const maquinaRoutes = require('./routes/maquinaRoutes'); // Importamos las rutas
 const fallaRoutes = require('./routes/fallaRoutes');
 const fallaParadaRoutes = require('./routes/fallaParadaRoutes');
 const ingresoRoutes = require('./routes/ingresoRoutes');
+const { balanzasConfig } = require('./config/balanzas');
+const { createBalanzaService } = require('./services/balanzaService');
+const { attachBalanzaWebSocket } = require('./services/balanzaWebSocket');
+const { createBalanzaRoutes } = require('./routes/balanzaRoutes');
+const balanzasOptions = balanzasConfig();
+const balanzaService = createBalanzaService(balanzasOptions);
 // Crear aplicación Express
 const app = express();
 
@@ -96,6 +103,7 @@ app.use(permissionErrorHandler);
 
 // Rutas API
 app.use('/api/auth', authRoutes);
+app.use('/api/balanzas', createBalanzaRoutes(balanzaService));
 app.use('/api/ingresos', ingresoRoutes);
 app.use('/api/personal', require('./routes/personalRoutes'));
 app.use('/api/empresas-ingresos', require('./routes/empresaIngresoRoutes'));
@@ -161,6 +169,8 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 3000;
 
 // Iniciar servidor
-app.listen(PORT, '0.0.0.0', () => {
+const server = createServer(app);
+attachBalanzaWebSocket(server, balanzaService, balanzasOptions);
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en puerto ${PORT}`);
 });

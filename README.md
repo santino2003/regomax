@@ -212,6 +212,9 @@ El módulo utiliza el permiso existente `ingresos:create`.
 
 ## Pruebas
 
+La recepción de balanzas por WebSocket y su API REST se documentan en
+[docs/balanzas.md](docs/balanzas.md), con variables de Railway y comandos de consulta.
+
 Las pruebas de los servicios son unitarias y se guardan en un archivo por servicio:
 `tests/<nombreService>.test.js`. Los repositorios, otros servicios, las conexiones,
 las transacciones y los envíos de correo se sustituyen por simulaciones. No se
