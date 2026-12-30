@@ -7,21 +7,31 @@ const from = `FROM ingresos_egresos ingreso
 const baseWhere = `ingreso.tipo_movimiento = 'INGRESO' AND ingreso.estado_ingreso = 'INGRESADO'
     AND ingreso.motivo IN ('CNFU/NFU', 'Logística', 'Basura', 'Acero')`;
 
-function where(estado) {
-    if (estado === 'completados') return `${baseWhere} AND final.id IS NOT NULL`;
-    if (estado === 'todos') return baseWhere;
-    return `${baseWhere} AND final.id IS NULL AND egreso.id IS NULL`;
+function where(estado, filtros) {
+    let sql = baseWhere;
+    if (estado === 'completados') sql += ' AND final.id IS NOT NULL';
+    else if (estado !== 'todos') sql += ' AND final.id IS NULL AND egreso.id IS NULL';
+    const params = [];
+    for (const campo of ['patente', 'empresa']) {
+        for (const termino of (filtros[campo] || '').split(/\s+/).filter(Boolean)) {
+            sql += ` AND ingreso.${campo} LIKE ?`;
+            params.push(`%${termino}%`);
+        }
+    }
+    return { sql, params };
 }
 
 module.exports = {
-    async contar(estado) {
-        const [row] = await db.query(`SELECT COUNT(*) AS total ${from} WHERE ${where(estado)}`);
+    async contar(estado, filtros = {}) {
+        const { sql, params } = where(estado, filtros);
+        const [row] = await db.query(`SELECT COUNT(*) AS total ${from} WHERE ${sql}`, params);
         return Number(row.total);
     },
-    async listar(estado, limite, offset) {
+    async listar(estado, limite, offset, filtros = {}) {
         if (!Number.isSafeInteger(limite) || limite <= 0 || !Number.isSafeInteger(offset) || offset < 0) {
             throw new Error('Paginación inválida');
         }
+        const { sql, params } = where(estado, filtros);
         return db.query(`SELECT ingreso.id, ingreso.motivo, ingreso.nombre, ingreso.apellido, ingreso.patente,
             ingreso.empresa, ingreso.fecha_movimiento, egreso.id AS egreso_id,
             inicial.peso_kg AS peso_inicial_kg, inicial.tara_kg AS tara_inicial_kg,
@@ -30,8 +40,8 @@ module.exports = {
             final.peso_kg AS peso_final_kg, final.tara_kg AS tara_final_kg,
             final.tipo_peso AS tipo_final, final.fecha_confirmacion AS fecha_final,
             final.responsable AS responsable_final, final.balanza_id AS balanza_final
-            ${from} WHERE ${where(estado)}
-            ORDER BY ingreso.fecha_movimiento DESC, ingreso.id DESC LIMIT ${limite} OFFSET ${offset}`);
+            ${from} WHERE ${sql}
+            ORDER BY ingreso.fecha_movimiento DESC, ingreso.id DESC LIMIT ${limite} OFFSET ${offset}`, params);
     },
     async obtenerPesajes(ingresoId, connection) {
         return db.query('SELECT * FROM balanza_pesajes WHERE ingreso_id = ? FOR UPDATE', [ingresoId], connection);

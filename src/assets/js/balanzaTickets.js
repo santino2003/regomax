@@ -2,7 +2,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const panel = document.getElementById('balanza-tickets');
     if (!panel) return;
     const list = document.getElementById('ticket-list');
-    const balanceSelect = document.getElementById('ticket-balanza');
+    const filterForm = document.getElementById('ticket-filtros');
+    const plateInput = document.getElementById('ticket-patente');
+    const companyInput = document.getElementById('ticket-empresa');
+    const clearFilters = document.getElementById('ticket-limpiar');
     const stateSelect = document.getElementById('ticket-estado');
     const message = document.getElementById('ticket-message');
     const result = document.getElementById('ticket-result');
@@ -18,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let page = 1;
     let pages = 1;
     let limit = 25;
+    let filters = { patente: '', empresa: '' };
     let busy = false;
     let loading;
     let requestId = 0;
@@ -31,17 +35,31 @@ document.addEventListener('DOMContentLoaded', () => {
         limitSelect.value = String(limit);
         const state = query.get('estado');
         stateSelect.value = ['pendientes', 'completados', 'todos'].includes(state) ? state : 'pendientes';
+        filters = { patente: (query.get('patente') || '').trim().toUpperCase(), empresa: (query.get('empresa') || '').trim() };
+        plateInput.value = filters.patente;
+        companyInput.value = filters.empresa;
     }
     function pageUrl(number = page) {
         const url = new URL(window.location.href);
         url.searchParams.set('page', String(number));
         url.searchParams.set('limit', String(limit));
         url.searchParams.set('estado', stateSelect.value);
+        for (const [key, value] of Object.entries(filters)) {
+            if (value) url.searchParams.set(key, value);
+            else url.searchParams.delete(key);
+        }
         return url.pathname + url.search + url.hash;
     }
     function navigate() {
         window.history.pushState({}, '', pageUrl());
         refresh();
+    }
+    function applyFilters() {
+        filters = { patente: plateInput.value.trim().toUpperCase(), empresa: companyInput.value.trim() };
+        plateInput.value = filters.patente;
+        companyInput.value = filters.empresa;
+        page = 1;
+        navigate();
     }
 
     function node(tag, className, text) {
@@ -55,31 +73,21 @@ document.addEventListener('DOMContentLoaded', () => {
         return Number.isFinite(time) ? dates.format(time) : '—';
     }
     function kg(value) { return value === null || value === undefined ? 'Pendiente' : `${weights.format(Number(value))} kg`; }
-    function selectedReading() {
-        return readings.find(reading => reading.balanzaId === balanceSelect.value && reading.puedeConfirmar
-            && reading.fresh && performance.now() < reading.expiresAt);
+    function currentReading() {
+        const reading = readings.length === 1 ? readings[0] : null;
+        return reading?.puedeConfirmar && reading.fresh && performance.now() < reading.expiresAt ? reading : null;
     }
     function updateButtons() {
-        const reading = selectedReading();
+        const reading = currentReading();
         for (const button of list.querySelectorAll('[data-pesar]')) {
             button.disabled = busy || !reading;
             button.textContent = 'Pesar';
             button.title = `Pesaje ${button.dataset.etapa === 'INICIAL' ? 'entrada' : 'salida'}${reading ? ` · ${kg(reading.pesoKg)} ${reading.tipoPeso}` : ''}`;
             button.setAttribute('aria-label', `Pesar ${button.dataset.patente}: ${button.title}`);
         }
-        balanceSelect.disabled = busy || !readings.length;
     }
     function updateReadings(data) {
         readings = data;
-        const selected = balanceSelect.value;
-        const options = readings.map(reading => {
-            const option = node('option', '', `${reading.balanzaId} · ${kg(reading.pesoKg)}${reading.tipoPeso ? ` ${reading.tipoPeso}` : ''}${reading.puedeConfirmar ? '' : ' · no apta'}`);
-            option.value = reading.balanzaId;
-            return option;
-        });
-        balanceSelect.replaceChildren(...options);
-        if (readings.some(reading => reading.balanzaId === selected)) balanceSelect.value = selected;
-        if (!options.length) balanceSelect.append(node('option', '', 'Sin conexión a balanza'));
         updateButtons();
     }
 
@@ -96,7 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 node('div', 'small text-muted', date(ticket.fecha_movimiento)));
             row.append(vehicle, node('td', 'ticket-patente', ticket.patente || 'Sin patente'));
             for (const etapa of ['inicial', 'final']) {
-                const weight = node('td', etapa === 'inicial' ? 'table-danger text-danger-emphasis' : 'table-warning text-warning-emphasis', '');
+                const weight = node('td', '', '');
                 weight.append(node('div', 'fw-semibold ticket-weight', kg(ticket[`peso_bruto_${etapa}_kg`])));
                 if (ticket[`fecha_${etapa}`]) {
                     weight.append(node('div', 'small text-muted', date(ticket[`fecha_${etapa}`])),
@@ -118,7 +126,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 controls.append(link);
             }
             if (['PENDIENTE_INICIAL', 'PENDIENTE_FINAL'].includes(ticket.estado)) {
-                const button = node('button', `btn btn-sm ${ticket.estado === 'PENDIENTE_INICIAL' ? 'btn-danger' : 'btn-warning'}`, 'Pesar');
+                const button = node('button', 'btn btn-sm btn-primary', 'Pesar');
                 button.type = 'button';
                 button.dataset.pesar = String(ticket.id);
                 button.dataset.patente = ticket.patente || 'Sin patente';
@@ -177,7 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const controller = new AbortController();
         loading = controller;
         try {
-            const response = await fetch(`/api/balanzas/tickets?${new URLSearchParams({ estado: stateSelect.value, page, limit })}`, {
+            const response = await fetch(`/api/balanzas/tickets?${new URLSearchParams({ estado: stateSelect.value, page, limit, ...filters })}`, {
                 credentials: 'same-origin', cache: 'no-store', signal: controller.signal
             });
             const data = await response.json();
@@ -206,7 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     list.addEventListener('click', async event => {
         const button = event.target.closest('[data-pesar]');
-        const reading = selectedReading();
+        const reading = currentReading();
         if (!button || busy || !reading) return;
         const ticketId = button.dataset.pesar;
         const patente = button.dataset.patente;
@@ -234,8 +242,14 @@ document.addEventListener('DOMContentLoaded', () => {
             updateButtons();
         }
     });
-    balanceSelect.addEventListener('change', updateButtons);
-    stateSelect.addEventListener('change', () => { page = 1; navigate(); });
+    filterForm.addEventListener('submit', event => { event.preventDefault(); applyFilters(); });
+    clearFilters.addEventListener('click', () => {
+        plateInput.value = '';
+        companyInput.value = '';
+        stateSelect.value = 'pendientes';
+        applyFilters();
+    });
+    stateSelect.addEventListener('change', applyFilters);
     limitSelect.addEventListener('change', () => { limit = Number(limitSelect.value); page = 1; navigate(); });
     pagination.addEventListener('click', event => {
         const link = event.target.closest('a[data-page]');

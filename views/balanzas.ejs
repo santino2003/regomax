@@ -47,12 +47,16 @@
                 <% } %>
             </div>
             <p class="small text-muted">Vehículos ingresados de CNFU/NFU, Logística, Basura y Acero. Confirmá un pesaje de entrada y otro de salida para cada vehículo.</p>
-            <div class="row g-3 mb-3">
-                <div class="col-md-6">
-                    <label for="ticket-balanza" class="form-label">Balanza para confirmar el peso</label>
-                    <select id="ticket-balanza" class="form-select"><option value="">Esperando balanza…</option></select>
+            <form id="ticket-filtros" class="row g-3 mb-3">
+                <div class="col-md-4">
+                    <label for="ticket-patente" class="form-label">Patente</label>
+                    <input id="ticket-patente" name="patente" type="text" class="form-control text-uppercase" maxlength="20" placeholder="Buscar patente">
                 </div>
-                <div class="col-md-6">
+                <div class="col-md-4">
+                    <label for="ticket-empresa" class="form-label">Empresa</label>
+                    <input id="ticket-empresa" name="empresa" type="text" class="form-control" maxlength="255" placeholder="Buscar empresa">
+                </div>
+                <div class="col-md-4">
                     <label for="ticket-estado" class="form-label">Mostrar vehículos</label>
                     <select id="ticket-estado" class="form-select">
                         <option value="pendientes">Pendientes de pesaje</option>
@@ -60,7 +64,11 @@
                         <option value="todos">Todos los ingresados</option>
                     </select>
                 </div>
-            </div>
+                <div class="col-12 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">Filtrar</button>
+                    <button id="ticket-limpiar" type="button" class="btn btn-outline-secondary">Limpiar</button>
+                </div>
+            </form>
             <p id="ticket-result" class="small" role="status"></p>
             <p id="ticket-message" class="small text-muted" role="status">Cargando vehículos…</p>
             <div class="table-responsive">
@@ -70,8 +78,8 @@
                         <tr>
                             <th scope="col">Vehículo / ingreso</th>
                             <th scope="col">Patente</th>
-                            <th scope="col" class="table-danger text-danger-emphasis">Pesaje entrada</th>
-                            <th scope="col" class="table-warning text-warning-emphasis">Pesaje salida</th>
+                            <th scope="col">Peso bruto inicial</th>
+                            <th scope="col">Peso bruto final</th>
                             <th scope="col">Diferencia</th>
                             <th scope="col">Estado</th>
                             <th scope="col">Acciones</th>

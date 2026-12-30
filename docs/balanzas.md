@@ -182,8 +182,9 @@ ingresos. Proveedor, Visita y Personal quedan excluidos. La lista se deriva del
 ingreso existente, por lo que no se crean tickets duplicados ni hace falta una
 carga retroactiva para vehículos ya ingresados.
 
-1. Seleccionar la balanza con lectura apta y usar **Confirmar pesaje inicial**
-   en el ticket del vehículo que está físicamente sobre la balanza.
+1. Con el vehículo físicamente sobre la única balanza configurada, esperar una
+   lectura apta y usar **Pesar** para registrar el pesaje de entrada. La balanza
+   se toma automáticamente; no hay un selector en la vista.
 2. El ticket pasa a **Pendiente final**. El peso inicial queda guardado.
 3. Al terminar la carga o descarga, volver a la balanza y usar **Confirmar
    pesaje final** en el mismo ticket. La lectura debe ser posterior a la inicial.
@@ -195,12 +196,18 @@ conservan también el peso original, la tara y el tipo enviado por el equipo.
 La diferencia es el valor absoluto entre ambos brutos; no determina por sí sola
 si se trató de una carga o descarga.
 
-La interfaz permite filtrar pendientes, completados o todos los vehículos, con
+La interfaz permite filtrar por **Patente**, **Empresa** y estado (pendientes,
+completados o todos los vehículos), con los botones **Filtrar** y **Limpiar**.
+Patente y empresa se buscan parcialmente y se pueden combinar; ambos filtros
+se aplican en MySQL antes del conteo y la paginación. Se conservan en la URL,
+al cambiar de página, cantidad por página y al volver atrás. La vista usa
 páginas numeradas, primera/anterior/siguiente/última y un selector de 10, 25,
 50 o 100 registros por página (25 por defecto), como los demás listados.
 La página, cantidad y filtro se conservan en la URL al recargar o volver atrás.
-El listado muestra **Vehículo / ingreso**, la **Patente** destacada a su derecha,
-**Pesaje entrada** en rojo y **Pesaje salida** en amarillo. Las etapas internas
+El listado muestra **Vehículo / ingreso**, la **Patente** destacada a su derecha
+y los pesos brutos inicial y final. Sólo la columna **Estado** muestra
+**Pesaje entrada** en rojo y **Pesaje salida** en amarillo; el botón **Pesar**
+conserva su color azul. Las etapas internas
 siguen siendo `INICIAL` y `FINAL`, para conservar los registros existentes.
 Al confirmar se guardan balanza, trama original, peso, tara,
 tipo de peso, timestamp de origen, recepción, fecha de confirmación y usuario.
@@ -239,7 +246,7 @@ permisos existente. No se concede automáticamente a quienes ya tienen permiso
 de Ingresos. Después de asignarlo, cerrar y volver a iniciar sesión para que el
 JWT incorpore el cambio. El agente conserva su autenticación con `REGOMAX_TOKEN`.
 
-- `GET /api/balanzas/tickets?estado=pendientes&page=1&limit=25`: lista paginada.
+- `GET /api/balanzas/tickets?estado=pendientes&page=1&limit=25&patente=AB123&empresa=Empresa`: lista paginada con filtros opcionales por patente y empresa.
 - `POST /api/balanzas/tickets/:ingresoId/pesajes`: confirma una etapa; el body
   contiene `etapa` (`INICIAL`/`FINAL`), `balanzaId` y `timestamp` de la lectura
   visualizada. El servidor toma el peso real de la balanza y el responsable del

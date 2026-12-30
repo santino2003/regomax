@@ -132,7 +132,7 @@ test('Tickets: pagina el listado, conserva ceros y calcula diferencias a partir 
         { id: 3, peso_inicial_kg: null, peso_final_kg: null, egreso_id: 8 }
     ]);
     const data = await f.service.listar({ estado: 'todos', page: '99' });
-    assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['todos', 25, 25]);
+    assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['todos', 25, 25, {}]);
     assert.equal(data.pagina, 2);
     assert.equal(data.tickets[0].peso_bruto_inicial_kg, 1100);
     assert.equal(data.tickets[0].diferencia_kg, 140);
@@ -149,7 +149,7 @@ test('Pesajes: admite los tamaños de los otros listados y limita cantidades inv
         const f = contexto();
         f.repository.contar.mock.mockImplementation(async () => 150);
         const result = await f.service.listar({ estado: 'pendientes', limit: String(limit), page: '2' });
-        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', limit, limit]);
+        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', limit, limit, {}]);
         assert.equal(result.limite, limit);
         assert.equal(result.paginas, paginas);
         assert.equal(result.pagina, 2);
@@ -158,6 +158,27 @@ test('Pesajes: admite los tamaños de los otros listados y limita cantidades inv
         const f = contexto();
         const result = await f.service.listar({ limit });
         assert.equal(result.limite, 25);
-        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', 25, 0]);
+        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', 25, 0, {}]);
+    }
+});
+
+test('Pesajes: combina patente y empresa y usa los mismos filtros al contar y listar', async () => {
+    const f = contexto();
+    const result = await f.service.listar({ patente: ' ab123 ', empresa: ' Empresa Norte ', estado: 'completados' });
+    const filtros = { patente: 'AB123', empresa: 'Empresa Norte' };
+    assert.deepEqual(f.repository.contar.mock.calls[0].arguments, ['completados', filtros]);
+    assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['completados', 25, 0, filtros]);
+    assert.deepEqual(result.filtros, filtros);
+});
+
+test('Pesajes: rechaza filtros malformados antes de consultar la base de datos', async () => {
+    for (const query of [
+        { patente: ['AB123'] }, { empresa: {} }, { patente: 'X'.repeat(21) },
+        { empresa: 'X'.repeat(256) }, { patente: 'AB\n123' }, { empresa: 'Empresa\u0000Norte' }
+    ]) {
+        const f = contexto();
+        await assert.rejects(f.service.listar(query), { status: 400 });
+        assert.equal(f.repository.contar.mock.callCount(), 0);
+        assert.equal(f.repository.listar.mock.callCount(), 0);
     }
 });

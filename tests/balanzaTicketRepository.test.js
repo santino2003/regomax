@@ -33,3 +33,17 @@ test('Tickets repositorio: mantiene los pesajes y los bloqueos en la conexión d
     assert.deepEqual(params, [7, 'INICIAL', 'BALANZA-01', 980, 0, 'bruto', reading.trama, reading.timestamp, reading.receivedAt, 'operador']);
     assert.equal(receivedConnection, connection);
 });
+
+test('Pesajes repositorio: combina búsquedas parciales parametrizadas en el conteo y el listado', async () => {
+    const f = contexto();
+    const filtros = { patente: 'AB123', empresa: "Empresa O'Higgins" };
+    await f.repository.contar('pendientes', filtros);
+    await f.repository.listar('pendientes', 25, 0, filtros);
+    for (const { arguments: [sql, params] } of f.query.mock.calls) {
+        assert.match(sql, /ingreso.patente LIKE \?/);
+        assert.match(sql, /ingreso.empresa LIKE \?/);
+        assert.match(sql, /final.id IS NULL AND egreso.id IS NULL/);
+        assert.deepEqual(params, ['%AB123%', '%Empresa%', "%O'Higgins%"]);
+        assert.equal(sql.includes("O'Higgins"), false);
+    }
+});

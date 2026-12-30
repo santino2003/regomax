@@ -18,13 +18,23 @@ function createBalanzaTicketService(balanzaService) {
         async listar(query = {}) {
             const estado = query.estado || 'pendientes';
             if (!['pendientes', 'completados', 'todos'].includes(estado)) throw error('Estado de tickets inválido.', 400);
+            const filtros = {};
+            for (const [campo, maxLength] of [['patente', 20], ['empresa', 255]]) {
+                const value = query[campo];
+                if (value === undefined || value === null || value === '') continue;
+                if (typeof value !== 'string' || value.length > maxLength || /[\x00-\x1f\x7f]/.test(value)) {
+                    throw error(`Revise el filtro ${campo}.`, 400);
+                }
+                const normalized = value.trim();
+                if (normalized) filtros[campo] = campo === 'patente' ? normalized.toUpperCase() : normalized;
+            }
             const solicitado = Number(query.limit);
             const limite = [10, 25, 50, 100].includes(solicitado) ? solicitado : 25;
-            const total = await repository.contar(estado);
+            const total = await repository.contar(estado, filtros);
             const paginas = Math.max(1, Math.ceil(total / limite));
             const numero = Number(query.page);
             const pagina = Math.min(Number.isSafeInteger(numero) && numero > 0 ? numero : 1, paginas);
-            const rows = await repository.listar(estado, limite, (pagina - 1) * limite);
+            const rows = await repository.listar(estado, limite, (pagina - 1) * limite, filtros);
             const tickets = rows.map(row => {
                 const inicial = bruto(row.peso_inicial_kg, row.tara_inicial_kg, row.tipo_inicial);
                 const final = bruto(row.peso_final_kg, row.tara_final_kg, row.tipo_final);
@@ -33,7 +43,7 @@ function createBalanzaTicketService(balanzaService) {
                     estado: final !== null ? 'COMPLETADO' : row.egreso_id ? 'EGRESADO_INCOMPLETO'
                         : inicial !== null ? 'PENDIENTE_FINAL' : 'PENDIENTE_INICIAL' };
             });
-            return { tickets, total, pagina, paginas, estado, limite };
+            return { tickets, total, pagina, paginas, estado, limite, filtros };
         },
 
         async confirmar(ingresoId, datos, responsable) {
