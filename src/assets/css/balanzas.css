@@ -6,13 +6,34 @@
     min-width: 0;
 }
 
-.balanza-ticket {
-    height: 100%;
-    padding: 20px;
-    border: 1px solid #dee2e6;
-    border-left: 4px solid var(--primary-color);
-    border-radius: 8px;
+.balanza-tickets-table {
+    min-width: 1000px;
+}
+
+.balanza-tickets-table .ticket-vehicle {
+    min-width: 180px;
     overflow-wrap: anywhere;
+}
+
+.balanza-tickets-table .ticket-weight {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.balanza-tickets-table .ticket-actions {
+    min-width: 180px;
+    max-width: 220px;
+}
+
+.balanza-tickets-table .btn,
+.balanza-tickets-table .badge {
+    white-space: normal;
+    text-align: left;
+}
+
+.balanza-tickets-table .ticket-actions .btn {
+    width: 100px;
+    text-align: center;
 }
 
 .balanza-peso {

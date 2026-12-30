@@ -39,7 +39,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const reading = selectedReading();
         for (const button of list.querySelectorAll('[data-pesar]')) {
             button.disabled = busy || !reading;
-            button.textContent = `Confirmar ${button.dataset.etapa === 'INICIAL' ? 'pesaje inicial' : 'pesaje final'}${reading ? ` · ${kg(reading.pesoKg)} ${reading.tipoPeso}` : ''}`;
+            button.textContent = 'Pesar';
+            button.title = `Pesaje ${button.dataset.etapa === 'INICIAL' ? 'inicial' : 'final'}${reading ? ` · ${kg(reading.pesoKg)} ${reading.tipoPeso}` : ''}`;
+            button.setAttribute('aria-label', `Pesar ticket #${button.dataset.pesar}: ${button.title}`);
         }
         balanceSelect.disabled = busy || !readings.length;
     }
@@ -61,38 +63,46 @@ document.addEventListener('DOMContentLoaded', () => {
         const labels = { PENDIENTE_INICIAL: 'Pendiente inicial', PENDIENTE_FINAL: 'Pendiente final',
             COMPLETADO: 'Completado', EGRESADO_INCOMPLETO: 'Egresado sin completar' };
         list.replaceChildren(...tickets.map(ticket => {
-            const column = node('div', 'col-12 col-xl-6', '');
-            const card = node('article', 'balanza-ticket', '');
-            const header = node('div', 'd-flex flex-wrap justify-content-between gap-2 mb-2', '');
-            header.append(node('h3', 'h5 mb-0', `Ticket #${ticket.id} · ${ticket.patente || 'Sin patente'}`),
-                node('span', `badge ${ticket.estado === 'COMPLETADO' ? 'bg-success' : 'bg-warning text-dark'}`, labels[ticket.estado]));
-            card.append(header, node('p', 'mb-1', ticket.empresa || 'Sin empresa'),
-                node('p', 'small text-muted mb-1', `${ticket.nombre} ${ticket.apellido} · ${ticket.motivo}`),
-                node('p', 'small text-muted mb-3', `Ingreso: ${date(ticket.fecha_movimiento)}`));
+            const row = node('tr', '', '');
+            const identity = node('th', '', '');
+            identity.scope = 'row';
+            identity.append(node('div', 'fw-semibold', `#${ticket.id}`),
+                node('div', 'small fw-normal text-muted', ticket.patente || 'Sin patente'));
+            const vehicle = node('td', 'ticket-vehicle', '');
+            vehicle.append(node('div', 'fw-semibold', ticket.empresa || 'Sin empresa'),
+                node('div', 'small', `${ticket.nombre} ${ticket.apellido}`),
+                node('div', 'small text-muted', ticket.motivo),
+                node('div', 'small text-muted', date(ticket.fecha_movimiento)));
+            row.append(identity, vehicle);
             for (const etapa of ['inicial', 'final']) {
-                card.append(node('p', 'mb-1 fw-semibold', `Peso bruto ${etapa}: ${kg(ticket[`peso_bruto_${etapa}_kg`])}`));
+                const weight = node('td', '', '');
+                weight.append(node('div', 'fw-semibold ticket-weight', kg(ticket[`peso_bruto_${etapa}_kg`])));
                 if (ticket[`fecha_${etapa}`]) {
-                    card.append(node('p', 'small text-muted mb-2',
-                        `${date(ticket[`fecha_${etapa}`])} · ${ticket[`responsable_${etapa}`]} · ${ticket[`balanza_${etapa}`]}`));
+                    weight.append(node('div', 'small text-muted', date(ticket[`fecha_${etapa}`])),
+                        node('div', 'small text-muted', `${ticket[`responsable_${etapa}`]} · ${ticket[`balanza_${etapa}`]}`));
                 }
+                row.append(weight);
             }
-            if (ticket.diferencia_kg !== null) card.append(node('p', 'fw-bold text-primary mt-2', `Diferencia entre pesajes: ${kg(ticket.diferencia_kg)}`));
-            const footer = node('div', 'd-flex flex-wrap gap-2 mt-3', '');
+            row.append(node('td', 'fw-bold text-primary ticket-weight', ticket.diferencia_kg == null ? '—' : kg(ticket.diferencia_kg)));
+            const state = node('td', '', '');
+            state.append(node('span', `badge ${ticket.estado === 'COMPLETADO' ? 'bg-success' : 'bg-warning text-dark'}`, labels[ticket.estado]));
+            const actions = node('td', 'ticket-actions', '');
+            const controls = node('div', 'd-flex flex-column align-items-start gap-2', '');
             if (panel.dataset.puedeVerIngresos === 'true') {
                 const link = node('a', 'btn btn-sm btn-outline-secondary', 'Ver ingreso');
                 link.href = `/ingresos/${encodeURIComponent(ticket.id)}/detalle`;
-                footer.append(link);
+                controls.append(link);
             }
             if (['PENDIENTE_INICIAL', 'PENDIENTE_FINAL'].includes(ticket.estado)) {
-                const button = node('button', 'btn btn-sm btn-primary', 'Confirmar pesaje');
+                const button = node('button', 'btn btn-sm btn-primary', 'Pesar');
                 button.type = 'button';
                 button.dataset.pesar = String(ticket.id);
                 button.dataset.etapa = ticket.estado === 'PENDIENTE_INICIAL' ? 'INICIAL' : 'FINAL';
-                footer.append(button);
+                controls.append(button);
             }
-            card.append(footer);
-            column.append(card);
-            return column;
+            actions.append(controls);
+            row.append(state, actions);
+            return row;
         }));
         updateButtons();
     }
