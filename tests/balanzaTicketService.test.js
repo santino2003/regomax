@@ -1,6 +1,22 @@
 const { test, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { loadModule } = require('../test-support/loadModule');
+const { createBalanzaService } = require('../src/services/balanzaService');
+const { balanzasConfig } = require('../src/config/balanzas');
+
+function conectarBalanzaReal(f, trama = '\u000210 000980000000') {
+    let time = Date.parse(f.data.timestamp);
+    const config = balanzasConfig({ BALANZAS_IDS: 'BALANZA-01', NODE_ENV: 'production' });
+    const service = createBalanzaService(config, { now: () => time });
+    const client = {};
+    function send() {
+        assert.equal(service.receive(Buffer.from(JSON.stringify({ balanzaId: 'BALANZA-01', trama,
+            timestamp: new Date(time).toISOString(), simulation: false })), client), null);
+    }
+    send();
+    f.balanza.requireConfirmableReading.mock.mockImplementation((id, timestamp) => service.requireConfirmableReading(id, timestamp));
+    return { service, send, advance: ms => { time += ms; } };
+}
 
 function contexto() {
     const connection = {};
@@ -37,6 +53,7 @@ test('Tickets: confirma el peso inicial exclusivamente desde la balanza y notifi
     assert.deepEqual(f.movimientos.obtenerParaEgreso.mock.calls[0].arguments, [7, f.connection]);
     assert.deepEqual(f.movimientos.obtenerEgreso.mock.calls[0].arguments, [7, f.connection]);
     assert.deepEqual(f.repository.obtenerPesajes.mock.calls[0].arguments, [7, f.connection]);
+    assert.deepEqual(f.balanza.requireConfirmableReading.mock.calls[0].arguments, ['BALANZA-01', f.data.timestamp]);
     assert.deepEqual(f.events.emit.mock.calls[0].arguments, ['changed']);
 });
 
@@ -102,12 +119,32 @@ test('Tickets: revalida la lectura después de esperar los bloqueos de base y ev
 
 test('Tickets: rechaza una lectura que cambió desde la visualizada y no notifica si falla el guardado', async () => {
     const changed = contexto();
+    conectarBalanzaReal(changed);
     await assert.rejects(changed.service.confirmar(7, { ...changed.data, timestamp: '2026-12-30T14:00:00Z' }, 'operador'), /lectura cambió/);
     assert.equal(changed.repository.guardar.mock.callCount(), 0);
     const failed = contexto();
     failed.repository.guardar.mock.mockImplementation(async () => { throw new Error('Fallo SQL'); });
     await assert.rejects(failed.service.confirmar(7, failed.data, 'operador'), /Fallo SQL/);
     assert.equal(failed.events.emit.mock.callCount(), 0);
+});
+
+test('Pesajes: confirma cero con la lectura más reciente aunque el agente retransmita mientras se esperan los bloqueos', async () => {
+    for (const etapa of ['INICIAL', 'FINAL']) {
+        const f = contexto();
+        const balanza = conectarBalanzaReal(f, '\u000210 000000000000');
+        f.repository.obtenerPesajes.mock.mockImplementation(async () => {
+            balanza.advance(2000);
+            balanza.send();
+            return etapa === 'FINAL' ? [{ etapa: 'INICIAL', timestamp_lectura: '2026-12-30T14:00:00.000Z' }] : [];
+        });
+        const result = await f.service.confirmar(7, { ...f.data, etapa }, 'operador');
+        assert.equal(result.pesoKg, 0);
+        assert.equal(result.taraKg, 0);
+        assert.notEqual(result.timestamp, f.data.timestamp);
+        assert.equal(result.timestamp, balanza.service.get('BALANZA-01').timestamp);
+        assert.equal(f.repository.guardar.mock.callCount(), 1);
+        assert.equal(f.events.emit.mock.callCount(), 1);
+    }
 });
 
 test('Tickets: rechaza entradas malformadas antes de acceder a la base de datos', async () => {

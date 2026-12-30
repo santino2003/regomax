@@ -73,6 +73,61 @@ test('Balanzas: rechaza lecturas vencidas, futuras, antiguas y duplicadas sin re
   assert.equal(f.service.get('BALANZA-01').puedeConfirmar, false);
 });
 
+test('Balanzas: permite confirmar retransmisiones de cero y de un peso constante con timestamp nuevo', () => {
+  for (const trama of ['\u000210 000000000000', '\u000210 000980000000']) {
+    const f = contexto();
+    const displayedTimestamp = f.reading().timestamp;
+    assert.equal(f.send({ trama }), null);
+    f.advance(2000);
+    assert.equal(f.send({ trama: `${trama}\r\n` }), null);
+    const current = f.service.requireConfirmableReading('BALANZA-01', displayedTimestamp);
+    assert.equal(current.timestamp, f.reading().timestamp);
+    assert.notEqual(current.timestamp, displayedTimestamp);
+    assert.equal(current.pesoKg, trama.includes('000980') ? 980 : 0);
+  }
+});
+
+test('Balanzas: la tecla AD no invalida una lectura cuyo peso, tara y estado siguen iguales', () => {
+  const f = contexto();
+  const displayedTimestamp = f.reading().timestamp;
+  f.send();
+  f.advance(500);
+  assert.equal(f.send({ trama: '\u000210(000980000000' }), null);
+  assert.equal(f.service.requireConfirmableReading('BALANZA-01', displayedTimestamp).teclaAD, true);
+});
+
+test('Balanzas: rechaza una lectura anterior a un cambio real aunque el peso haya vuelto a cero', () => {
+  for (const changedFrame of [
+    '\u000210 000980000000', // Peso.
+    '\u000210 000000000120', // Tara.
+    '\u000211 000000000000', // Neto/bruto.
+    '\u000212 000000000000', // Signo, incluso con cero numérico.
+    '\u000218 000000000000', // Fuera de equilibrio y posterior recuperación.
+    '\u000214 000000000000'  // Fuera de rango y posterior recuperación.
+  ]) {
+    const f = contexto();
+    const displayedTimestamp = f.reading().timestamp;
+    f.send({ trama: '\u000210 000000000000' });
+    f.advance(500);
+    assert.equal(f.send({ trama: changedFrame }), null);
+    f.advance(500);
+    f.send({ trama: '\u000210 000000000000' });
+    assert.throws(() => f.service.requireConfirmableReading('BALANZA-01', displayedTimestamp), /lectura cambió/);
+    assert.equal(f.service.requireConfirmableReading('BALANZA-01', f.reading().timestamp).pesoKg, 0);
+  }
+});
+
+test('Balanzas: mantiene el vencimiento y rechaza timestamps esperados inválidos o posteriores al último dato', () => {
+  const f = contexto();
+  const displayedTimestamp = f.reading().timestamp;
+  f.send();
+  for (const timestamp of ['ayer', null, 123, new Date(Date.parse(displayedTimestamp) + 500).toISOString()]) {
+    assert.throws(() => f.service.requireConfirmableReading('BALANZA-01', timestamp), /lectura cambió/);
+  }
+  f.advance(5000);
+  assert.throws(() => f.service.requireConfirmableReading('BALANZA-01', displayedTimestamp), /vencida/);
+});
+
 test('Balanzas: la antigüedad de origen también limita la vigencia y se puede configurar', () => {
   const f = contexto({ BALANZAS_MAX_AGE_MS: '10000' });
   const source = new Date(Date.parse(f.reading().timestamp) - 9000).toISOString();

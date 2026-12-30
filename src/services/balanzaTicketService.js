@@ -69,8 +69,7 @@ function createBalanzaTicketService(balanzaService) {
                 const inicial = pesajes.find(p => p.etapa === 'INICIAL');
                 if (etapa === 'FINAL' && !inicial) throw error('Primero debe confirmar el pesaje inicial.');
                 // Tomar el peso del servidor después de esperar los bloqueos de MySQL, nunca del body.
-                const reading = balanzaService.requireConfirmableReading(balanzaId);
-                if (reading.timestamp !== timestamp) throw error('La lectura cambió. Revise el peso actual y vuelva a confirmar.');
+                const reading = balanzaService.requireConfirmableReading(balanzaId, timestamp);
                 if (etapa === 'FINAL' && Date.parse(reading.timestamp) <= Date.parse(inicial.timestamp_lectura)) {
                     throw error('El pesaje final requiere una lectura posterior al inicial.');
                 }

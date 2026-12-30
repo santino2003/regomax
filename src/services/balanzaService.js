@@ -1,4 +1,5 @@
 const { parseMorettiW180T } = require('../utils/morettiW180T');
+const MEASUREMENT_FIELDS = ['pesoKg', 'taraKg', 'tipoPeso', 'negativo', 'estable', 'fueraDeRango'];
 
 // Una entrada por balanza autorizada; sin historial ni acceso a MySQL.
 function createBalanzaService(config, { now = Date.now } = {}) {
@@ -44,7 +45,11 @@ function createBalanzaService(config, { now = Date.now } = {}) {
 
     client.balanzaId = balanzaId;
     state.clients.add(client);
-    state.reading = { trama, timestamp, sourceTime, receivedTime, parsed };
+    const unchanged = state.reading && MEASUREMENT_FIELDS.every(field => state.reading.parsed[field] === parsed[field]);
+    // El timestamp avanza en cada retransmisión, incluso con peso constante.
+    // Conservar sólo el inicio del valor/estado actual, sin guardar un historial.
+    const measurementSince = unchanged ? state.reading.measurementSince : sourceTime;
+    state.reading = { trama, timestamp, sourceTime, receivedTime, parsed, measurementSince };
     return null;
   }
 
@@ -80,7 +85,7 @@ function createBalanzaService(config, { now = Date.now } = {}) {
 
   // Volver a validar en el servidor en el momento de confirmar; nunca confiar en un flag del navegador.
   // Los tickets usan esta lectura validada para persistir únicamente los pesajes confirmados.
-  function requireConfirmableReading(id) {
+  function requireConfirmableReading(id, expectedTimestamp) {
     const reading = get(id);
     let message;
     if (!reading) message = 'Balanza no encontrada';
@@ -89,6 +94,13 @@ function createBalanzaService(config, { now = Date.now } = {}) {
     else if (reading.fueraDeRango) message = 'No se puede confirmar: peso fuera de rango';
     else if (!reading.estable) message = 'No se puede confirmar: peso fuera de equilibrio';
     if (message) throw Object.assign(new Error(message), { statusCode: reading ? 409 : 404 });
+    if (expectedTimestamp !== undefined) {
+      const expectedTime = typeof expectedTimestamp === 'string' ? Date.parse(expectedTimestamp) : NaN;
+      const current = balanzas.get(id).reading;
+      if (!Number.isFinite(expectedTime) || expectedTime < current.measurementSince || expectedTime > current.sourceTime) {
+        throw Object.assign(new Error('La lectura cambió. Revise el peso actual y vuelva a confirmar.'), { statusCode: 409 });
+      }
+    }
     return reading;
   }
 

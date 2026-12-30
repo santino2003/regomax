@@ -107,8 +107,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const weight = node('td', '', '');
                 weight.append(node('div', 'fw-semibold ticket-weight', kg(ticket[`peso_bruto_${etapa}_kg`])));
                 if (ticket[`fecha_${etapa}`]) {
-                    weight.append(node('div', 'small text-muted', date(ticket[`fecha_${etapa}`])),
-                        node('div', 'small text-muted', `${ticket[`responsable_${etapa}`]} · ${ticket[`balanza_${etapa}`]}`));
+                    weight.append(node('div', 'small text-muted', date(ticket[`fecha_${etapa}`])));
+                    if (etapa === 'final') {
+                        weight.append(node('div', 'small text-muted', `${ticket[`responsable_${etapa}`]} · ${ticket[`balanza_${etapa}`]}`));
+                    }
                 }
                 row.append(weight);
             }

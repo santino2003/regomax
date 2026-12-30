@@ -216,8 +216,16 @@ No hay edición ni sobrescritura de pesajes desde esta vista.
 El servicio bloquea el ingreso y consulta los pesajes dentro de una transacción.
 Una restricción única `(ingreso_id, etapa)` respalda la protección contra
 duplicados. La lectura se valida **después** de esperar los bloqueos de MySQL;
-debe seguir vigente, conectada, estable y dentro de rango, y su timestamp debe
-coincidir con el visualizado. Si cambió, se pide revisar y volver a confirmar.
+debe seguir vigente, conectada, estable y dentro de rango. Las retransmisiones
+con un timestamp nuevo se aceptan si desde la lectura visualizada no cambiaron
+el peso, la tara, el tipo de peso, el signo, el equilibrio ni el rango. Así se
+puede confirmar un peso constante, incluido cero, aunque lleguen nuevos mensajes
+mientras se guarda. AD y los terminadores de trama no cuentan como cambios de
+medición. Se persiste la lectura válida más reciente con sus timestamps reales.
+Si cambió la medición o su estado, incluso si luego volvió al valor anterior,
+se pide revisar y volver a confirmar. Sólo se conserva el inicio del valor/estado
+actual en memoria, sin acumular lecturas. El timestamp visualizado tampoco puede
+ser posterior a la última lectura recibida.
 No se permite un final sin inicial ni pesar un vehículo ya egresado.
 
 El egreso conserva su funcionamiento existente: no se crea automáticamente por
