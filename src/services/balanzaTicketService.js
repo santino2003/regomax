@@ -18,11 +18,13 @@ function createBalanzaTicketService(balanzaService) {
         async listar(query = {}) {
             const estado = query.estado || 'pendientes';
             if (!['pendientes', 'completados', 'todos'].includes(estado)) throw error('Estado de tickets inválido.', 400);
+            const solicitado = Number(query.limit);
+            const limite = [10, 25, 50, 100].includes(solicitado) ? solicitado : 25;
             const total = await repository.contar(estado);
-            const paginas = Math.max(1, Math.ceil(total / 25));
+            const paginas = Math.max(1, Math.ceil(total / limite));
             const numero = Number(query.page);
             const pagina = Math.min(Number.isSafeInteger(numero) && numero > 0 ? numero : 1, paginas);
-            const rows = await repository.listar(estado, 25, (pagina - 1) * 25);
+            const rows = await repository.listar(estado, limite, (pagina - 1) * limite);
             const tickets = rows.map(row => {
                 const inicial = bruto(row.peso_inicial_kg, row.tara_inicial_kg, row.tipo_inicial);
                 const final = bruto(row.peso_final_kg, row.tara_final_kg, row.tipo_final);
@@ -31,7 +33,7 @@ function createBalanzaTicketService(balanzaService) {
                     estado: final !== null ? 'COMPLETADO' : row.egreso_id ? 'EGRESADO_INCOMPLETO'
                         : inicial !== null ? 'PENDIENTE_FINAL' : 'PENDIENTE_INICIAL' };
             });
-            return { tickets, total, pagina, paginas, estado };
+            return { tickets, total, pagina, paginas, estado, limite };
         },
 
         async confirmar(ingresoId, datos, responsable) {

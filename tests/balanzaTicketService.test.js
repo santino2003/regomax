@@ -143,3 +143,21 @@ test('Tickets: pagina el listado, conserva ceros y calcula diferencias a partir 
     assert.equal(data.tickets[2].estado, 'EGRESADO_INCOMPLETO');
     await assert.rejects(f.service.listar({ estado: 'otro' }), { status: 400 });
 });
+
+test('Pesajes: admite los tamaños de los otros listados y limita cantidades inválidas', async () => {
+    for (const [limit, paginas] of [[10, 15], [25, 6], [50, 3], [100, 2]]) {
+        const f = contexto();
+        f.repository.contar.mock.mockImplementation(async () => 150);
+        const result = await f.service.listar({ estado: 'pendientes', limit: String(limit), page: '2' });
+        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', limit, limit]);
+        assert.equal(result.limite, limit);
+        assert.equal(result.paginas, paginas);
+        assert.equal(result.pagina, 2);
+    }
+    for (const limit of ['0', '-1', '100000', 'abc', '10; DROP TABLE balanza_pesajes']) {
+        const f = contexto();
+        const result = await f.service.listar({ limit });
+        assert.equal(result.limite, 25);
+        assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['pendientes', 25, 0]);
+    }
+});

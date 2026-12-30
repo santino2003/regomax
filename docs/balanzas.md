@@ -195,8 +195,14 @@ conservan también el peso original, la tara y el tipo enviado por el equipo.
 La diferencia es el valor absoluto entre ambos brutos; no determina por sí sola
 si se trató de una carga o descarga.
 
-La interfaz permite filtrar pendientes, completados o todos los tickets, en
-páginas de 25. Al confirmar se guardan balanza, trama original, peso, tara,
+La interfaz permite filtrar pendientes, completados o todos los vehículos, con
+páginas numeradas, primera/anterior/siguiente/última y un selector de 10, 25,
+50 o 100 registros por página (25 por defecto), como los demás listados.
+La página, cantidad y filtro se conservan en la URL al recargar o volver atrás.
+El listado muestra **Vehículo / ingreso**, la **Patente** destacada a su derecha,
+**Pesaje entrada** en rojo y **Pesaje salida** en amarillo. Las etapas internas
+siguen siendo `INICIAL` y `FINAL`, para conservar los registros existentes.
+Al confirmar se guardan balanza, trama original, peso, tara,
 tipo de peso, timestamp de origen, recepción, fecha de confirmación y usuario.
 No hay edición ni sobrescritura de pesajes desde esta vista.
 
@@ -233,7 +239,7 @@ permisos existente. No se concede automáticamente a quienes ya tienen permiso
 de Ingresos. Después de asignarlo, cerrar y volver a iniciar sesión para que el
 JWT incorpore el cambio. El agente conserva su autenticación con `REGOMAX_TOKEN`.
 
-- `GET /api/balanzas/tickets?estado=pendientes&page=1`: lista paginada.
+- `GET /api/balanzas/tickets?estado=pendientes&page=1&limit=25`: lista paginada.
 - `POST /api/balanzas/tickets/:ingresoId/pesajes`: confirma una etapa; el body
   contiene `etapa` (`INICIAL`/`FINAL`), `balanzaId` y `timestamp` de la lectura
   visualizada. El servidor toma el peso real de la balanza y el responsable del

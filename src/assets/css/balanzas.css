@@ -21,6 +21,13 @@
     font-variant-numeric: tabular-nums;
 }
 
+.balanza-tickets-table .ticket-patente {
+    font-size: 1.35rem;
+    font-weight: 700;
+    white-space: nowrap;
+    letter-spacing: 0.03em;
+}
+
 .balanza-tickets-table .ticket-actions {
     min-width: 180px;
     max-width: 220px;

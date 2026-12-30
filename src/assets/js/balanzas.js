@@ -27,7 +27,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = element('article', 'balanza-card', '');
             const heading = element('div', 'd-flex flex-wrap justify-content-center align-items-center gap-2', '');
             heading.append(
-                element('h5', 'mb-0', reading.balanzaId),
                 element('span', `badge ${reading.connected ? 'bg-success' : 'bg-secondary'}`, reading.connected ? 'Conectada' : 'Desconectada')
             );
             const status = fresh
@@ -97,7 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const age = Number.isFinite(oldestTime) ? Math.max(0, data.serverTime - oldestTime) : data.maxAgeMs;
                     return { ...reading, expiresAt: receivedTime + Math.max(0, data.maxAgeMs - age) };
                 });
-                message.textContent = readings.length ? 'Conectado · recibiendo actualizaciones en tiempo real.' : 'No hay balanzas configuradas.';
+                message.textContent = readings.length ? 'Conectado · recibiendo actualizaciones en tiempo real.' : 'No hay una balanza configurada.';
                 message.className = 'small text-muted mb-3';
                 render();
             } catch {
@@ -145,7 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const previous = socket;
         socket = null;
         previous?.close();
-        clearReadings('Conectando con las balanzas…');
+        clearReadings('Conectando con la balanza…');
         if (!document.hidden) connect();
     });
     window.addEventListener('pagehide', () => {
