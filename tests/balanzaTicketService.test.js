@@ -1,0 +1,145 @@
+const { test, mock } = require('node:test');
+const assert = require('node:assert/strict');
+const { loadModule } = require('../test-support/loadModule');
+
+function contexto() {
+    const connection = {};
+    let committed = false;
+    const db = { withTransaction: mock.fn(async work => {
+        const result = await work(connection);
+        committed = true;
+        return result;
+    }) };
+    const ingreso = { id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'INGRESADO', motivo: 'CNFU/NFU' };
+    const movimientos = { obtenerParaEgreso: mock.fn(async () => ingreso), obtenerEgreso: mock.fn(async () => null) };
+    const repository = {
+        contar: mock.fn(async () => 1), listar: mock.fn(async () => []), obtenerPesajes: mock.fn(async () => []),
+        guardar: mock.fn(async (id, etapa, reading, responsable) => ({ id: 42, ingresoId: id, etapa, ...reading, responsable }))
+    };
+    const reading = { balanzaId: 'BALANZA-01', pesoKg: 980, taraKg: 0, tipoPeso: 'bruto',
+        trama: '\u000210 000980000000', timestamp: '2026-12-30T15:00:00.000Z', receivedAt: '2026-12-30T15:00:00.001Z' };
+    const balanza = { requireConfirmableReading: mock.fn(() => reading) };
+    const events = { emit: mock.fn(() => assert.equal(committed, true, 'No emitir antes de confirmar la transacción')) };
+    const { createBalanzaTicketService } = loadModule('src/services/balanzaTicketService.js', {
+        '../config/db': db, '../repositories/balanzaTicketRepository': repository,
+        '../repositories/movimientoIngresoRepository': movimientos, './balanzaTicketEvents': events
+    });
+    const data = { etapa: 'INICIAL', balanzaId: 'BALANZA-01', timestamp: reading.timestamp };
+    return { service: createBalanzaTicketService(balanza), db, connection, ingreso, movimientos, repository, balanza, reading, events, data };
+}
+
+test('Tickets: confirma el peso inicial exclusivamente desde la balanza y notifica después del commit', async () => {
+    const f = contexto();
+    const result = await f.service.confirmar('7', { ...f.data, pesoKg: 999999, responsable: 'intruso' }, 'operador');
+    assert.equal(result.pesoKg, 980);
+    assert.equal(result.responsable, 'operador');
+    assert.deepEqual(f.repository.guardar.mock.calls[0].arguments, [7, 'INICIAL', f.reading, 'operador', f.connection]);
+    assert.deepEqual(f.movimientos.obtenerParaEgreso.mock.calls[0].arguments, [7, f.connection]);
+    assert.deepEqual(f.movimientos.obtenerEgreso.mock.calls[0].arguments, [7, f.connection]);
+    assert.deepEqual(f.repository.obtenerPesajes.mock.calls[0].arguments, [7, f.connection]);
+    assert.deepEqual(f.events.emit.mock.calls[0].arguments, ['changed']);
+});
+
+test('Tickets: sólo admite los cuatro motivos vehiculares después de dar ingreso', async () => {
+    for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero']) {
+        const f = contexto();
+        f.ingreso.motivo = motivo;
+        assert.equal((await f.service.confirmar(7, f.data, 'operador')).etapa, 'INICIAL');
+    }
+    for (const cambio of [
+        { motivo: 'Proveedor' }, { motivo: 'Visita' }, { motivo: 'Personal' }, { motivo: 'Otro' },
+        { estado_ingreso: 'EN_ESPERA' }, { tipo_movimiento: 'EGRESO' }
+    ]) {
+        const f = contexto();
+        Object.assign(f.ingreso, cambio);
+        await assert.rejects(f.service.confirmar(7, f.data, 'operador'), { status: 409 });
+        assert.equal(f.repository.guardar.mock.callCount(), 0);
+        assert.equal(f.events.emit.mock.callCount(), 0);
+    }
+});
+
+test('Tickets: no permite pesar un ingreso inexistente ni un vehículo ya egresado', async () => {
+    const missing = contexto();
+    missing.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => null);
+    await assert.rejects(missing.service.confirmar(7, missing.data, 'operador'), { status: 404 });
+    const departed = contexto();
+    departed.movimientos.obtenerEgreso.mock.mockImplementation(async () => ({ id: 9 }));
+    await assert.rejects(departed.service.confirmar(7, departed.data, 'operador'), /egreso registrado/);
+    assert.equal(departed.repository.guardar.mock.callCount(), 0);
+});
+
+test('Tickets: exige el inicial antes del final y rechaza sobrescribir cualquiera de las etapas', async () => {
+    const f = contexto();
+    await assert.rejects(f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador'), /Primero/);
+    for (const etapa of ['INICIAL', 'FINAL']) {
+        const duplicate = contexto();
+        duplicate.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa }]);
+        await assert.rejects(duplicate.service.confirmar(7, { ...duplicate.data, etapa }, 'operador'), /ya fue confirmado/);
+        assert.equal(duplicate.repository.guardar.mock.callCount(), 0);
+    }
+});
+
+test('Tickets: exige para el final una lectura posterior a la inicial y conserva su valor real', async () => {
+    const f = contexto();
+    f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', timestamp_lectura: f.reading.timestamp }]);
+    await assert.rejects(f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador'), /posterior/);
+    f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', timestamp_lectura: '2026-12-30T14:00:00.000Z' }]);
+    assert.equal((await f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador')).pesoKg, 980);
+});
+
+test('Tickets: revalida la lectura después de esperar los bloqueos de base y evita confirmar datos vencidos o inseguros', async () => {
+    for (const message of ['lectura vencida', 'peso fuera de rango', 'peso fuera de equilibrio', 'balanza desconectada']) {
+        const f = contexto();
+        f.balanza.requireConfirmableReading.mock.mockImplementation(() => {
+            assert.equal(f.repository.obtenerPesajes.mock.callCount(), 1);
+            throw Object.assign(new Error(message), { statusCode: 409 });
+        });
+        await assert.rejects(f.service.confirmar(7, f.data, 'operador'), { message, statusCode: 409 });
+        assert.equal(f.repository.guardar.mock.callCount(), 0);
+        assert.equal(f.events.emit.mock.callCount(), 0);
+    }
+});
+
+test('Tickets: rechaza una lectura que cambió desde la visualizada y no notifica si falla el guardado', async () => {
+    const changed = contexto();
+    await assert.rejects(changed.service.confirmar(7, { ...changed.data, timestamp: '2026-12-30T14:00:00Z' }, 'operador'), /lectura cambió/);
+    assert.equal(changed.repository.guardar.mock.callCount(), 0);
+    const failed = contexto();
+    failed.repository.guardar.mock.mockImplementation(async () => { throw new Error('Fallo SQL'); });
+    await assert.rejects(failed.service.confirmar(7, failed.data, 'operador'), /Fallo SQL/);
+    assert.equal(failed.events.emit.mock.callCount(), 0);
+});
+
+test('Tickets: rechaza entradas malformadas antes de acceder a la base de datos', async () => {
+    const f = contexto();
+    for (const id of [null, {}, '0', '-1', '1 OR 1=1', Number.MAX_SAFE_INTEGER + 1]) {
+        await assert.rejects(f.service.confirmar(id, f.data, 'operador'), { status: 400 });
+    }
+    for (const data of [null, {}, { ...f.data, etapa: 'OTRA' }, { ...f.data, balanzaId: null }, { ...f.data, timestamp: 'ayer' }]) {
+        await assert.rejects(f.service.confirmar(7, data, 'operador'), { status: 400 });
+    }
+    await assert.rejects(f.service.confirmar(7, f.data, ''), { status: 400 });
+    assert.equal(f.db.withTransaction.mock.callCount(), 0);
+});
+
+test('Tickets: pagina el listado, conserva ceros y calcula diferencias a partir del peso bruto', async () => {
+    const f = contexto();
+    f.repository.contar.mock.mockImplementation(async () => 26);
+    f.repository.listar.mock.mockImplementation(async () => [
+        { id: 1, peso_inicial_kg: '980.000', tara_inicial_kg: '120.000', tipo_inicial: 'neto',
+            peso_final_kg: '960.000', tara_final_kg: '0.000', tipo_final: 'bruto' },
+        { id: 2, peso_inicial_kg: '0.000', tara_inicial_kg: '0.000', tipo_inicial: 'bruto', peso_final_kg: null },
+        { id: 3, peso_inicial_kg: null, peso_final_kg: null, egreso_id: 8 }
+    ]);
+    const data = await f.service.listar({ estado: 'todos', page: '99' });
+    assert.deepEqual(f.repository.listar.mock.calls[0].arguments, ['todos', 25, 25]);
+    assert.equal(data.pagina, 2);
+    assert.equal(data.tickets[0].peso_bruto_inicial_kg, 1100);
+    assert.equal(data.tickets[0].diferencia_kg, 140);
+    assert.equal(data.tickets[0].estado, 'COMPLETADO');
+    assert.equal(data.tickets[1].peso_bruto_inicial_kg, 0);
+    assert.equal(data.tickets[1].estado, 'PENDIENTE_FINAL');
+    assert.equal(data.tickets[1].diferencia_kg, null);
+    assert.equal(data.tickets[2].estado, 'EGRESADO_INCOMPLETO');
+    await assert.rejects(f.service.listar({ estado: 'otro' }), { status: 400 });
+});

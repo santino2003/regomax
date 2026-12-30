@@ -6,6 +6,15 @@
     min-width: 0;
 }
 
+.balanza-ticket {
+    height: 100%;
+    padding: 20px;
+    border: 1px solid #dee2e6;
+    border-left: 4px solid var(--primary-color);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+
 .balanza-peso {
     margin: 12px 0 4px;
     color: var(--primary-color);

@@ -1,9 +1,10 @@
 const { timingSafeEqual } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const { authenticateBalanzaViewer } = require('../middleware/balanzaWebSocketAuth');
+const { PERMISSIONS } = require('../config/permissionsConfig');
 
 function attachBalanzaWebSocket(server, service, config, {
-  logger = console, authenticateViewer = authenticateBalanzaViewer, origins = [], now = Date.now
+  logger = console, authenticateViewer = authenticateBalanzaViewer, origins = [], now = Date.now, ticketEvents = null
 } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: config.maxPayload, perMessageDeflate: false });
   const viewers = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
@@ -86,10 +87,15 @@ function attachBalanzaWebSocket(server, service, config, {
         socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         return;
       }
+      if (user.role !== 'admin' && user.permissions?.[PERMISSIONS.BALANZAS.OPERATE] !== true) {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
       if (socket.destroyed) return;
       viewers.handleUpgrade(req, socket, head, ws => {
         socket.removeListener('error', onError);
         ws.userExpiresAt = user.exp ? user.exp * 1000 : null;
+        ws.canSeeTickets = true;
         viewers.emit('connection', ws);
       });
       return;
@@ -133,8 +139,15 @@ function attachBalanzaWebSocket(server, service, config, {
     ws.on('error', () => warnLimited('Error de comunicación con la vista de balanzas'));
     ws.on('message', () => ws.close(1008, 'Conexión de sólo lectura'));
     sendSnapshot(ws, snapshot());
+    if (ws.canSeeTickets) sendSnapshot(ws, JSON.stringify({ type: 'tickets_changed' }));
   });
   viewers.on('error', () => warnLimited('Error del WebSocket de la vista de balanzas'));
+
+  function ticketsChanged() {
+    const message = JSON.stringify({ type: 'tickets_changed' });
+    for (const ws of viewers.clients) if (ws.canSeeTickets) sendSnapshot(ws, message);
+  }
+  ticketEvents?.on('changed', ticketsChanged);
 
   const heartbeat = setInterval(() => {
     for (const ws of [...wss.clients, ...viewers.clients]) {
@@ -152,6 +165,7 @@ function attachBalanzaWebSocket(server, service, config, {
 
   function close() {
     clearInterval(heartbeat);
+    ticketEvents?.removeListener('changed', ticketsChanged);
     for (const timer of expiryTimers.values()) clearTimeout(timer);
     expiryTimers.clear();
     server.removeListener('upgrade', upgrade);

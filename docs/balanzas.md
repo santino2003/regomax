@@ -78,14 +78,14 @@ campos son `null`, sin sustituirlos por cero.
 peso estable y dentro de rango. AD no confirma por sí sola ni evita estos
 controles. El método del servicio `requireConfirmableReading(id)` vuelve a
 validar el estado actual y devuelve la lectura apta, o lanza un error con
-`statusCode: 409` (404 para una balanza inexistente). El futuro flujo de pesajes
-debe invocarlo al confirmar, sin confiar en datos ni flags del navegador.
-Este MVP sigue sin crear registros ni incorporar una acción de confirmación.
+`statusCode: 409` (404 para una balanza inexistente). Los tickets invocan esta
+validación al confirmar, sin confiar en pesos ni flags enviados por el navegador.
 
 ## API REST
 
 Las dos rutas requieren la autenticación JWT existente de Regomax, por cookie
-`token` o encabezado Bearer. **El token del agente no autentica consultas REST.**
+`token` o encabezado Bearer, y el permiso `balanzas:operate` o rol administrador.
+**El token del agente no autentica consultas REST.**
 Todas las respuestas de estado llevan `Cache-Control: no-store`.
 
 `GET /api/balanzas` devuelve un array con todas las balanzas autorizadas,
@@ -142,7 +142,8 @@ consulta individual debe dar 503 aunque el WebSocket continúe conectado.
 ## Vista preliminar de balanzas
 
 La vista `/balanzas` está disponible desde **Inicio → Producción → Balanzas**
-para los usuarios autenticados e incluye un enlace para volver al inicio. Abre
+para usuarios con permiso `balanzas:operate` o administradores, e incluye un
+enlace para volver al inicio. Abre
 un WebSocket en `/api/balanzas/live`, en el mismo servidor y puerto, usando la
 cookie JWT de sesión. Recibe un estado inicial y actualizaciones enviadas por el
 backend al aceptar lecturas, detectar desconexiones o vencer datos. Muestra cada
@@ -150,8 +151,8 @@ identificador, conexión, vigencia, trama y fechas en hora argentina. Los
 caracteres de control de la trama se muestran escapados (STX como `\u0002`).
 El peso principal y la tara se muestran en kg; también se indican tipo de peso,
 equilibrio, rango, signo, tecla AD y si la lectura permite confirmar. Los valores
-de peso y tara se ocultan al vencer. Esta vista sigue siendo preliminar y no
-incluye una acción para registrar pesajes.
+de peso y tara se ocultan al vencer. Debajo aparecen los tickets de los vehículos
+para los usuarios autorizados de Balanzas.
 
 La vista no realiza polling REST ni envía lecturas mediante POST. Las lecturas
 vencidas también se ocultan mediante un reloj local. Ante cortes de red se
@@ -159,19 +160,105 @@ retiran las lecturas y se reconecta con espera creciente de uno a treinta
 segundos. Al ocultar la pestaña se cierra la conexión de consulta; al volver se
 abre otra con un estado inicial actualizado.
 
-El WebSocket de consulta valida el JWT con el middleware existente y exige un
-origen del mismo host o incluido en `CORS_ORIGIN`. Es de sólo lectura y se cierra
+El WebSocket de consulta valida el JWT con el middleware existente, exige el
+permiso `balanzas:operate` o rol administrador y un origen del mismo host o
+incluido en `CORS_ORIGIN`. Es de sólo lectura y se cierra
 al detectar el vencimiento del JWT. El secreto del agente no autentica esta
 conexión y nunca se envía al navegador. `/api/balanzas` conserva su contrato
 WebSocket para el agente y la API REST sigue disponible para consultas manuales.
+
+## Tickets: pesaje inicial y final
+
+Antes de usar esta funcionalidad, ejecutar en MySQL el script
+`src/scripts/balanza_pesajes_table.sql`, después de tener creada la tabla
+`ingresos_egresos`. No hay migraciones automáticas al arrancar ni cambios de
+variables de entorno. Este cambio agrega persistencia únicamente para los dos
+pesajes que un operador confirma; las lecturas continuas siguen en memoria.
+
+Cada ingreso de **CNFU/NFU, Logística, Basura o Acero**, con estado
+`INGRESADO`, aparece como **Ticket #<id del ingreso>**. Mientras esté
+`EN_ESPERA` no aparece: primero hay que usar **Dar ingreso** en el listado de
+ingresos. Proveedor, Visita y Personal quedan excluidos. La lista se deriva del
+ingreso existente, por lo que no se crean tickets duplicados ni hace falta una
+carga retroactiva para vehículos ya ingresados.
+
+1. Seleccionar la balanza con lectura apta y usar **Confirmar pesaje inicial**
+   en el ticket del vehículo que está físicamente sobre la balanza.
+2. El ticket pasa a **Pendiente final**. El peso inicial queda guardado.
+3. Al terminar la carga o descarga, volver a la balanza y usar **Confirmar
+   pesaje final** en el mismo ticket. La lectura debe ser posterior a la inicial.
+4. El ticket pasa a **Completado** y se muestran ambos pesos y su diferencia.
+
+Se muestran los pesos brutos para comparar el vehículo al inicio y al final.
+Si el dispositivo transmite peso neto, el bruto se obtiene sumando la tara; se
+conservan también el peso original, la tara y el tipo enviado por el equipo.
+La diferencia es el valor absoluto entre ambos brutos; no determina por sí sola
+si se trató de una carga o descarga.
+
+La interfaz permite filtrar pendientes, completados o todos los tickets, en
+páginas de 25. Al confirmar se guardan balanza, trama original, peso, tara,
+tipo de peso, timestamp de origen, recepción, fecha de confirmación y usuario.
+No hay edición ni sobrescritura de pesajes desde esta vista.
+
+El servicio bloquea el ingreso y consulta los pesajes dentro de una transacción.
+Una restricción única `(ingreso_id, etapa)` respalda la protección contra
+duplicados. La lectura se valida **después** de esperar los bloqueos de MySQL;
+debe seguir vigente, conectada, estable y dentro de rango, y su timestamp debe
+coincidir con el visualizado. Si cambió, se pide revisar y volver a confirmar.
+No se permite un final sin inicial ni pesar un vehículo ya egresado.
+
+El egreso conserva su funcionamiento existente: no se crea automáticamente por
+el pesaje final ni se bloquea desde este módulo. Un vehículo egresado sin ambos
+pesajes aparece en **Todos los ingresados** como **Egresado sin completar** y ya
+no permite confirmar pesos. Los datos identificatorios del ticket provienen
+del ingreso vinculado.
+
+Las operaciones requieren sesión y el permiso propio `balanzas:operate`
+(o rol administrador). El WebSocket envía `tickets_changed` sólo a esos usuarios
+cuando cambia un ingreso o se confirma un pesaje; la lista se consulta al recibir
+ese aviso, al cambiar el filtro/página o después de una acción, **sin polling**.
+No se consulta MySQL por cada lectura de la balanza.
+
+El permiso se asigna desde **Usuarios → Permisos → BALANZAS → Operar balanza y
+confirmar pesajes**, al crear o editar el usuario. Es independiente de
+`ingresos:create`: permite acceder a la pantalla de Balanzas, sus lecturas y
+tickets y confirmar ambos pesajes, sin habilitar la gestión de ingresos. Los
+enlaces al listado y detalle del ingreso sólo aparecen si el usuario además
+tiene el permiso de Ingresos. El menú de inicio oculta Balanzas a usuarios no
+autorizados y la ruta directa, las API y el handshake del navegador devuelven
+403 si falta el permiso.
+
+No hace falta una migración SQL para este permiso: se guarda en el JSON de
+permisos existente. No se concede automáticamente a quienes ya tienen permiso
+de Ingresos. Después de asignarlo, cerrar y volver a iniciar sesión para que el
+JWT incorpore el cambio. El agente conserva su autenticación con `REGOMAX_TOKEN`.
+
+- `GET /api/balanzas/tickets?estado=pendientes&page=1`: lista paginada.
+- `POST /api/balanzas/tickets/:ingresoId/pesajes`: confirma una etapa; el body
+  contiene `etapa` (`INICIAL`/`FINAL`), `balanzaId` y `timestamp` de la lectura
+  visualizada. El servidor toma el peso real de la balanza y el responsable del
+  usuario autenticado. El POST registra una acción del operador; la recepción y
+  visualización del peso continúan por WebSocket.
+
+Las pruebas nuevas se pueden ejecutar manualmente con:
+
+```bash
+node --test tests/balanzaPermissions.test.js tests/balanzaTicketService.test.js tests/balanzaTicketRepository.test.js tests/balanzaTicketRoutes.test.js tests/balanzaWebSocket.test.js
+```
+
+No fueron ejecutadas por el asistente. Cubren motivos admitidos, espera/ingreso,
+orden de pesajes, duplicados, lecturas inseguras o cambiadas, permisos, uso de la
+misma conexión y avisos WebSocket. La concurrencia real y la migración deben
+verificarse contra MySQL antes de usarlo en producción.
 
 ## Operación y pruebas
 
 Este MVP requiere **una única instancia/réplica del backend**. La última lectura
 se almacena en un Map local al proceso; un reinicio o despliegue la pierde y las
 consultas devuelven 503 hasta que el agente se reconecte y envíe datos nuevos.
-Múltiples réplicas o procesos pueden mostrar estados distintos. No se agrega
-MySQL, Redis, historial de pesos ni registros de pesajes.
+Múltiples réplicas o procesos pueden mostrar estados distintos. Los pesajes
+confirmados se conservan en MySQL; no se agrega Redis ni un historial de las
+lecturas continuas.
 
 Se agregaron pruebas con `node:test`, sin ejecutarlas por indicación del usuario:
 

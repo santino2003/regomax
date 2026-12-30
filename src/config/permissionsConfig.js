@@ -7,6 +7,9 @@ const PERMISSIONS = {
   INGRESOS: {
     CREATE: 'ingresos:create',
   },
+  BALANZAS: {
+    OPERATE: 'balanzas:operate',
+  },
   // Permisos para usuarios
   USERS: {
     VIEW: 'users:view',

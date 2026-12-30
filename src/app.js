@@ -53,8 +53,12 @@ const { balanzasConfig } = require('./config/balanzas');
 const { createBalanzaService } = require('./services/balanzaService');
 const { attachBalanzaWebSocket } = require('./services/balanzaWebSocket');
 const { createBalanzaRoutes } = require('./routes/balanzaRoutes');
+const { createBalanzaTicketService } = require('./services/balanzaTicketService');
+const { createBalanzaTicketRoutes } = require('./routes/balanzaTicketRoutes');
+const balanzaTicketEvents = require('./services/balanzaTicketEvents');
 const balanzasOptions = balanzasConfig();
 const balanzaService = createBalanzaService(balanzasOptions);
+const balanzaTicketService = createBalanzaTicketService(balanzaService);
 // Crear aplicación Express
 const app = express();
 
@@ -103,6 +107,7 @@ app.use(permissionErrorHandler);
 
 // Rutas API
 app.use('/api/auth', authRoutes);
+app.use('/api/balanzas/tickets', createBalanzaTicketRoutes(balanzaTicketService));
 app.use('/api/balanzas', createBalanzaRoutes(balanzaService));
 app.use('/api/ingresos', ingresoRoutes);
 app.use('/api/personal', require('./routes/personalRoutes'));
@@ -170,7 +175,7 @@ const PORT = process.env.PORT || 3000;
 
 // Iniciar servidor
 const server = createServer(app);
-attachBalanzaWebSocket(server, balanzaService, balanzasOptions, { origins: allowedOrigins });
+attachBalanzaWebSocket(server, balanzaService, balanzasOptions, { origins: allowedOrigins, ticketEvents: balanzaTicketEvents });
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en puerto ${PORT}`);
 });

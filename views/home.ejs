@@ -61,9 +61,11 @@
                             </h2>
                             <div id="collapseProduccion" class="accordion-collapse collapse" data-bs-parent="#adminAccordion">
                                 <div class="accordion-body">
+                                    <% if (user && (user.role === 'admin' || user.permissions && user.permissions['balanzas:operate'] === true)) { %>
                                     <div class="submenu-item">
                                         <a href="/balanzas"><i class="bi bi-speedometer2 me-2"></i> Balanzas <span class="badge bg-light text-secondary border ms-1">Preliminar</span></a>
                                     </div>
+                                    <% } %>
                                     <% if (user && (user.role === 'admin' || user.permissions && (user.permissions['productos:view'] || user.permissions['productos:create'] || user.permissions['productos:edit']))) { %>
                                     <div class="submenu-item">
                                         <a href="/productos"><i class="bi bi-box2 me-2"></i> Productos</a>

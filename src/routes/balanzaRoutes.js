@@ -1,9 +1,11 @@
 const express = require('express');
 const authMiddleware = require('../middleware/auth');
+const permissions = require('../middleware/permissions');
+const { PERMISSIONS } = require('../config/permissionsConfig');
 
 function createBalanzaRoutes(service) {
   const router = express.Router();
-  router.use(authMiddleware.verifyToken);
+  router.use(authMiddleware.verifyToken, permissions.hasPermission(PERMISSIONS.BALANZAS.OPERATE));
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();

@@ -205,7 +205,7 @@
                                                     <div class="form-check">
                                                         <input class="form-check-input permission-checkbox" type="checkbox" name="permissions[<%= permission %>]" id="<%= permission %>" value="true" data-category="<%= category %>">
                                                         <label class="form-check-label" for="<%= permission %>">
-                                                            <%= permission.split(':')[1].replace(/_/g, ' ').charAt(0).toUpperCase() + permission.split(':')[1].replace(/_/g, ' ').slice(1) %>
+                                                            <%= permission === 'balanzas:operate' ? 'Operar balanza y confirmar pesajes' : permission.split(':')[1].replace(/_/g, ' ').charAt(0).toUpperCase() + permission.split(':')[1].replace(/_/g, ' ').slice(1) %>
                                                         </label>
                                                     </div>
                                                 </div>
@@ -291,7 +291,7 @@
                                                     <div class="form-check">
                                                         <input class="form-check-input edit-permission-checkbox" type="checkbox" name="permissions[<%= permission %>]" id="edit_<%= permission %>" value="true" data-category="<%= category %>">
                                                         <label class="form-check-label" for="edit_<%= permission %>">
-                                                            <%= permission.split(':')[1].replace(/_/g, ' ').charAt(0).toUpperCase() + permission.split(':')[1].replace(/_/g, ' ').slice(1) %>
+                                                            <%= permission === 'balanzas:operate' ? 'Operar balanza y confirmar pesajes' : permission.split(':')[1].replace(/_/g, ' ').charAt(0).toUpperCase() + permission.split(':')[1].replace(/_/g, ' ').slice(1) %>
                                                         </label>
                                                     </div>
                                                 </div>

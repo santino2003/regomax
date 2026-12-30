@@ -79,7 +79,7 @@ function createBalanzaService(config, { now = Date.now } = {}) {
   }
 
   // Volver a validar en el servidor en el momento de confirmar; nunca confiar en un flag del navegador.
-  // Disponible para el flujo de pesajes cuando se incorpore; este MVP no persiste ni confirma registros.
+  // Los tickets usan esta lectura validada para persistir únicamente los pesajes confirmados.
   function requireConfirmableReading(id) {
     const reading = get(id);
     let message;

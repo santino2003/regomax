@@ -24,6 +24,7 @@ function dispatch(router, { method = 'GET', url = '/', originalUrl = url, baseUr
       headers: {},
       status(code) { this.statusCode = code; return this; },
       setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
+      set(name, value) { this.setHeader(name, value); return this; },
       send(data) { resolve({ status: this.statusCode, data, headers: this.headers }); return this; },
       json(data) { resolve({ status: this.statusCode, data }); return this; },
       render(view, data) { resolve({ status: this.statusCode, view, data }); return this; },

@@ -214,6 +214,11 @@ El módulo utiliza el permiso existente `ingresos:create`.
 
 La recepción de balanzas por WebSocket y su API REST se documentan en
 [docs/balanzas.md](docs/balanzas.md), con variables de Railway y comandos de consulta.
+Para los tickets con pesaje inicial y final, crear primero la tabla con
+`src/scripts/balanza_pesajes_table.sql`. Se habilitan para vehículos ingresados
+de CNFU/NFU, Logística, Basura y Acero; Balanzas requiere el permiso propio
+`balanzas:operate` (o rol administrador), asignable desde Usuarios en la categoría
+BALANZAS. Después de asignarlo, volver a iniciar sesión para renovar los permisos.
 
 Las pruebas de los servicios son unitarias y se guardan en un archivo por servicio:
 `tests/<nombreService>.test.js`. Los repositorios, otros servicios, las conexiones,

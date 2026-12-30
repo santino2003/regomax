@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const express = require('express');
 const cookieParser = require('cookie-parser');
@@ -19,7 +20,9 @@ async function contexto(t, env = {}) {
   // Se ejercita el middleware existente sin cargar .env, bcrypt ni credenciales reales.
   const auth = loadModule('src/middleware/auth.js', {
     '../utils/hash': { verifyToken: token => token === 'jwt-prueba' && time < userExpires * 1000
-      ? { username: 'operador', exp: userExpires } : null }
+      ? { username: 'operador', exp: userExpires, role: env.ADMIN ? 'admin' : 'user',
+        permissions: { 'balanzas:operate': env.NO_BALANZAS_PERMISSION ? undefined : env.BALANZAS_ALLOWED ?? true,
+          'ingresos:create': env.INGRESOS_ONLY === true } } : null }
   });
   const { createBalanzaRoutes } = loadModule('src/routes/balanzaRoutes.js', { '../middleware/auth': auth });
   const app = express();
@@ -27,7 +30,9 @@ async function contexto(t, env = {}) {
   app.use('/api/balanzas', createBalanzaRoutes(service));
   const server = http.createServer(app);
   const logs = [];
+  const ticketEvents = new EventEmitter();
   const transport = attachBalanzaWebSocket(server, service, config, {
+    ticketEvents,
     now: () => time,
     authenticateViewer: req => authenticateBalanzaViewer(req, auth.verifyToken),
     logger: { info: message => logs.push(message), warn: message => logs.push(message) }
@@ -46,7 +51,7 @@ async function contexto(t, env = {}) {
     const [peer] = await connected;
     return { client, peer };
   }
-  async function viewer() {
+  async function viewer({ includeTicketEvents = false } = {}) {
     const connected = once(transport.viewers, 'connection');
     const client = new WebSocket(`ws://127.0.0.1:${port}/api/balanzas/live`, {
       headers: { Cookie: 'token=jwt-prueba', Origin: `http://127.0.0.1:${port}` }
@@ -55,6 +60,7 @@ async function contexto(t, env = {}) {
     const waiting = [];
     client.on('message', data => {
       const message = JSON.parse(data.toString());
+      if (message.type === 'tickets_changed' && !includeTicketEvents) return;
       const resolve = waiting.shift();
       if (resolve) resolve(message);
       else messages.push(message);
@@ -95,7 +101,7 @@ async function contexto(t, env = {}) {
       });
     });
   }
-  return { service, transport, config, logs, connect, viewer, send, disconnect, request, rejected, advance: ms => { time += ms; } };
+  return { service, transport, config, logs, ticketEvents, connect, viewer, send, disconnect, request, rejected, advance: ms => { time += ms; } };
 }
 
 test('WebSocket balanzas: autentica y recibe datos en el mismo puerto que la API protegida', { timeout: 10000 }, async t => {
@@ -294,4 +300,34 @@ test('Vista WebSocket: transmite los estados inseguros y bloquea la confirmació
   const api = await f.request('/api/balanzas/BALANZA-01/peso');
   assert.equal(api.status, 200, 'El estado sigue siendo consultable aunque no permita confirmar');
   assert.equal(api.data.puedeConfirmar, false);
+});
+
+test('Tickets WebSocket: avisa los cambios a usuarios con permiso de balanzas sin requerir ingresos', { timeout: 10000 }, async t => {
+  const allowed = await contexto(t);
+  const viewer = await allowed.viewer({ includeTicketEvents: true });
+  assert.equal((await viewer.next()).type, 'balanzas');
+  assert.deepEqual(await viewer.next(), { type: 'tickets_changed' });
+  allowed.ticketEvents.emit('changed');
+  assert.deepEqual(await viewer.next(), { type: 'tickets_changed' });
+});
+
+test('Permiso de balanzas: rechaza REST y WebSocket con sólo ingresos, permiso ausente o valor distinto de true', { timeout: 10000 }, async t => {
+  for (const permission of [undefined, false, 'true', 1]) {
+    const f = await contexto(t, { BALANZAS_ALLOWED: permission, NO_BALANZAS_PERMISSION: permission === undefined, INGRESOS_ONLY: true });
+    assert.equal((await f.request()).status, 403);
+    assert.equal((await f.request('/api/balanzas/BALANZA-01/peso')).status, 403);
+    assert.equal(await f.rejected({ Cookie: 'token=jwt-prueba' }, '/api/balanzas/live'), 403);
+    assert.equal(f.transport.viewers.clients.size, 0);
+    const agent = await f.connect();
+    await f.send(agent);
+    assert.equal(f.service.get('BALANZA-01').pesoKg, 980, 'La autenticación del agente conserva su token propio');
+  }
+});
+
+test('Permiso de balanzas: el administrador conserva acceso sin permiso explícito ni permiso de ingresos', { timeout: 10000 }, async t => {
+  const f = await contexto(t, { BALANZAS_ALLOWED: false, ADMIN: true });
+  assert.equal((await f.request()).status, 200);
+  const viewer = await f.viewer({ includeTicketEvents: true });
+  assert.equal((await viewer.next()).type, 'balanzas');
+  assert.equal((await viewer.next()).type, 'tickets_changed');
 });

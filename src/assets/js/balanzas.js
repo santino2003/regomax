@@ -73,11 +73,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return column;
         });
         list.replaceChildren(...cards);
+        document.dispatchEvent(new CustomEvent('balanzas:lecturas', { detail: readings }));
     }
 
     function clearReadings(text) {
         readings = [];
         list.replaceChildren();
+        document.dispatchEvent(new CustomEvent('balanzas:lecturas', { detail: [] }));
         message.textContent = text;
         message.className = 'small text-muted mb-3';
     }
@@ -94,6 +96,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (socket !== activeSocket) return;
             try {
                 const data = JSON.parse(event.data);
+                if (data.type === 'tickets_changed') {
+                    document.dispatchEvent(new Event('balanzas:tickets-changed'));
+                    return;
+                }
                 if (data.type !== 'balanzas' || !Array.isArray(data.balanzas)
                     || !Number.isFinite(data.serverTime) || !Number.isFinite(data.maxAgeMs) || data.maxAgeMs <= 0) {
                     throw new Error('Mensaje inválido');

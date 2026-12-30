@@ -38,10 +38,45 @@
             <p class="small text-muted mb-0 mt-3">Moretti W180-T · Peso y tara en kilogramos. La lectura debe estar vigente, estable y dentro de rango para confirmar un pesaje.</p>
             <noscript><p class="text-danger mt-2 mb-0">Activá JavaScript para consultar las balanzas.</p></noscript>
         </section>
+        <% if (typeof puedeOperarTickets !== 'undefined' && puedeOperarTickets) { %>
+        <section id="balanza-tickets" class="menu-container p-4 mt-4" aria-labelledby="tickets-heading"
+            data-puede-ver-ingresos="<%= typeof puedeVerIngresos !== 'undefined' && puedeVerIngresos ? 'true' : 'false' %>">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                <h2 id="tickets-heading" class="h4 mb-0 text-primary"><i class="bi bi-ticket-perforated me-2" aria-hidden="true"></i>Tickets de pesaje</h2>
+                <% if (typeof puedeVerIngresos !== 'undefined' && puedeVerIngresos) { %>
+                <a href="/ingresos/listado" class="btn btn-sm btn-outline-secondary">Ver ingresos</a>
+                <% } %>
+            </div>
+            <p class="small text-muted">Vehículos ingresados de CNFU/NFU, Logística, Basura y Acero. Confirmá un pesaje inicial y otro final para cada ticket.</p>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label for="ticket-balanza" class="form-label">Balanza para confirmar el peso</label>
+                    <select id="ticket-balanza" class="form-select"><option value="">Esperando balanza…</option></select>
+                </div>
+                <div class="col-md-6">
+                    <label for="ticket-estado" class="form-label">Mostrar tickets</label>
+                    <select id="ticket-estado" class="form-select">
+                        <option value="pendientes">Pendientes de pesaje</option>
+                        <option value="completados">Completados</option>
+                        <option value="todos">Todos los ingresados</option>
+                    </select>
+                </div>
+            </div>
+            <p id="ticket-result" class="small" role="status"></p>
+            <p id="ticket-message" class="small text-muted" role="status">Cargando tickets…</p>
+            <div id="ticket-list" class="row g-3"></div>
+            <nav class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3" aria-label="Páginas de tickets">
+                <button id="ticket-prev" class="btn btn-sm btn-outline-secondary" type="button" disabled>Anterior</button>
+                <span id="ticket-page" class="small text-muted"></span>
+                <button id="ticket-next" class="btn btn-sm btn-outline-secondary" type="button" disabled>Siguiente</button>
+            </nav>
+        </section>
+        <% } %>
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/assets/js/common.js"></script>
     <script src="/assets/js/balanzas.js"></script>
+    <script src="/assets/js/balanzaTickets.js"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ const path = require('path');
 const authMiddleware = require('../middleware/auth');
 const noCacheMiddleware = require('../middleware/noCacheMiddleware');
 const permissionsMiddleware = require('../middleware/permissions');
+const { PERMISSIONS } = require('../config/permissionsConfig');
 const bolsonController = require('../controllers/bolsonController');
 const OVController = require('../controllers/ordenDeVentaController');
 const productoController = require('../controllers/productoController');
@@ -59,9 +60,12 @@ router.get('/login', (req, res) => {
     res.sendFile(path.join(__dirname, '../../public/login.html'));
 });
 
-router.get('/balanzas', [authMiddleware.verifyToken, noCacheMiddleware], (req, res) => {
+router.get('/balanzas', [authMiddleware.verifyToken, noCacheMiddleware,
+    permissionsMiddleware.hasPermission(PERMISSIONS.BALANZAS.OPERATE)], (req, res) => {
     res.render('balanzas', {
-        username: req.user.username
+        username: req.user.username,
+        puedeOperarTickets: true,
+        puedeVerIngresos: req.user.role === 'admin' || req.user.permissions?.['ingresos:create'] === true
     });
 });
 

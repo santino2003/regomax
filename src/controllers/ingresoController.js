@@ -1,4 +1,5 @@
 const ingresoService = require('../services/ingresoService');
+const balanzaTicketEvents = require('../services/balanzaTicketEvents');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { getUploadPath } = require('../config/uploads');
@@ -29,6 +30,7 @@ const ingresoController = {
     async editarIngreso(req, res) {
         try {
             const { archivoAnterior, ...movimiento } = await ingresoService.editarIngreso(req.params.id, req.body, req.file);
+            balanzaTicketEvents.emit('changed');
             if (typeof archivoAnterior === 'string' && /^\/uploads\/ingresos\/[a-z0-9_-]+\.(jpe?g|pdf)$/i.test(archivoAnterior) && archivoAnterior !== movimiento.archivo_jpg) {
                 await fs.unlink(path.join(getUploadPath('ingresos'), path.basename(archivoAnterior))).catch(fallo => {
                     if (fallo.code !== 'ENOENT') console.error('No se pudo limpiar el adjunto reemplazado:', fallo);
@@ -93,6 +95,7 @@ const ingresoController = {
     async registrarMovimiento(req, res) {
         try {
             const movimiento = await ingresoService.registrarMovimiento(req.body, req.file);
+            balanzaTicketEvents.emit('changed');
             res.status(201).json({ success: true, movimiento });
         } catch (error) {
             if (req.file) {
@@ -109,6 +112,7 @@ const ingresoController = {
     async registrarEgreso(req, res) {
         try {
             const movimiento = await ingresoService.registrarEgreso(req.params.id);
+            balanzaTicketEvents.emit('changed');
             res.status(201).json({ success: true, movimiento });
         } catch (error) {
             if (!error.status) console.error('Error al registrar egreso:', error);
@@ -120,6 +124,7 @@ const ingresoController = {
     async registrarIngreso(req, res) {
         try {
             const movimiento = await ingresoService.registrarIngreso(req.params.id);
+            balanzaTicketEvents.emit('changed');
             res.json({ success: true, movimiento });
         } catch (error) {
             if (!error.status) console.error('Error al confirmar ingreso:', error);
