@@ -134,9 +134,9 @@ test('Ingresos y egresos: guardan la hora argentina aunque el servidor esté en 
     assert.deepEqual(await repositorio.crear(movimiento, conexion), { id: 42, ...movimiento,
       estado_ingreso: 'INGRESADO', fecha_espera: null, fecha_movimiento: ahora });
     const [sql, parametros, recibida] = query.mock.calls.at(-1).arguments;
-    assert.match(sql, /empresa_ingreso_id, fecha_movimiento, estado_ingreso, fecha_espera\)/);
+    assert.match(sql, /empresa_ingreso_id, cliente_nfu_id, nfu_tipo, fecha_movimiento, estado_ingreso, fecha_espera\)/);
     assert.deepEqual(parametros, [tipo, 'CNFU/NFU', 'Ana', 'García', 'AB123CD', 'Empresa de prueba',
-      movimiento.ingreso_id, null, null, null, null, null, null, null, null, '2026-11-27 23:30:00', 'INGRESADO', null]);
+      movimiento.ingreso_id, null, null, null, null, null, null, null, null, null, null, '2026-11-27 23:30:00', 'INGRESADO', null]);
     assert.equal(recibida, conexion);
   }
 });

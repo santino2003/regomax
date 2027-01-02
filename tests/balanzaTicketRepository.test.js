@@ -13,7 +13,7 @@ test('Tickets repositorio: deriva los tickets sólo de vehículos ingresados y p
     await f.repository.listar('pendientes', 25, 0);
     for (const { arguments: [sql] } of f.query.mock.calls) {
         assert.match(sql, /estado_ingreso = 'INGRESADO'/);
-        assert.match(sql, /motivo IN \('CNFU\/NFU', 'Logística', 'Basura', 'Acero'\)/);
+        assert.match(sql, /motivo IN \('NFU', 'CNFU', 'CNFU\/NFU', 'Logística', 'Basura', 'Acero'\)/);
         assert.match(sql, /final.id IS NULL AND egreso.id IS NULL/);
     }
     assert.match(f.query.mock.calls[1].arguments[0], /LIMIT 25 OFFSET 0/);

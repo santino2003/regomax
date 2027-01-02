@@ -175,7 +175,7 @@ Antes de usar esta funcionalidad, ejecutar en MySQL el script
 variables de entorno. Este cambio agrega persistencia únicamente para los dos
 pesajes que un operador confirma; las lecturas continuas siguen en memoria.
 
-Cada ingreso de **CNFU/NFU, Logística, Basura o Acero**, con estado
+Cada ingreso de **NFU, CNFU, Logística, Basura o Acero**, con estado
 `INGRESADO`, aparece como **Ticket #<id del ingreso>**. Mientras esté
 `EN_ESPERA` no aparece: primero hay que usar **Dar ingreso** en el listado de
 ingresos. Proveedor, Visita y Personal quedan excluidos. La lista se deriva del
@@ -212,6 +212,63 @@ siguen siendo `INICIAL` y `FINAL`, para conservar los registros existentes.
 Al confirmar se guardan balanza, trama original, peso, tara,
 tipo de peso, timestamp de origen, recepción, fecha de confirmación y usuario.
 No hay edición ni sobrescritura de pesajes desde esta vista.
+
+## Ingreso automático de NFU y CNFU desde balanza
+
+En el formulario de ingreso se elige **NFU** o **CNFU** como motivos separados.
+Ambos utilizan los mismos campos: cliente/empresa, tipo de neumático, patente y
+datos de la persona. El identificador del cliente y el tipo elegido quedan
+guardados en `ingresos_egresos.cliente_nfu_id` y `nfu_tipo`. La categoría del
+material se toma del motivo; nunca se deduce ni se reemplaza por una categoría
+enviada desde el navegador al pesar.
+
+Confirmar el pesaje de entrada no suma material. Al confirmar el de salida,
+se calcula la diferencia absoluta entre los dos pesos brutos del servidor
+(incluida la reconstrucción `neto + tara` cuando corresponde). Esa diferencia se
+inserta en la tabla `nfu` que ya utiliza el registro manual y alimenta sus
+listados, filtros y acumulados. Se conserva `categoria = NFU` o `categoria = CNFU`
+según el ingreso, junto con cliente, tipo y responsable del pesaje de salida.
+La fecha corresponde al día del ingreso en Argentina. Ejemplo: entrada 980 kg,
+salida 960 kg, motivo CNFU: se registran **20 kg de CNFU**. La diferencia cero
+completa el pesaje sin insertar un movimiento de material de cero kilos.
+
+El pesaje de salida y el registro de material se escriben en la misma
+transacción y conexión. Si falla cualquiera, se revierten ambos. Cada registro
+automático incluye `nfu.ingreso_balanza_id`, con un índice único para impedir
+duplicados por ingreso. La pantalla confirma cuántos kg se sumaron y su categoría;
+el listado NFU identifica el origen como **Registrado por balanza**. Logística,
+Basura y Acero no generan ingresos de NFU/CNFU.
+
+Para una base existente ejecutar **una sola vez**
+`src/scripts/balanza_nfu_integracion.sql`, después de crear `balanza_pesajes`.
+El script agrega los datos del cliente/tipo al ingreso y el vínculo único a
+`nfu`. En una base nueva creada con `ingresos_egresos_table.sql` actualizado,
+omitir el primer `ALTER TABLE` porque esas dos columnas ya existen.
+
+Si aparece el error 1267 **Illegal mix of collations**, detener la ejecución y
+retomar únicamente el `UPDATE` final del script actualizado. La recuperación de
+clientes ahora agrupa y compara ambos nombres con `utf8mb4_unicode_ci`, sin
+cambiar la collation de las tablas. Los `ALTER TABLE` anteriores pueden haber
+quedado aplicados y no deben repetirse sin verificar las columnas existentes.
+
+Los registros históricos de NFU y sus cantidades permanecen intactos; no se
+reprocesan pesajes ya finalizados. El script sólo recupera el cliente de ingresos
+antiguos cuando el nombre de empresa identifica exactamente un único cliente.
+Si un ingreso pendiente conserva el motivo antiguo **CNFU/NFU**, hay que
+editarlo para seleccionar NFU o CNFU y completar el tipo antes de confirmar la
+salida. No se adivina la clasificación ni el cliente cuando hay ambigüedad.
+
+La carga manual anterior se conserva para operaciones independientes y datos
+históricos; no se debe volver a cargar manualmente el mismo material que ya
+registró la balanza. Los reintentos del mismo pesaje no vuelven a sumar kilos.
+
+Las pruebas agregadas cubren ambas categorías, origen del peso y del cliente,
+conversión de tara, diferencia cero, duplicados, uso de la misma conexión,
+reversión de la transacción y fechas argentinas. No fueron ejecutadas:
+
+```bash
+node --test tests/nfuService.test.js tests/nfuBalanzaRepository.test.js tests/balanzaTicketService.test.js tests/ingresoService.test.js tests/ingresoEgreso.test.js tests/ingresoLogistica.test.js
+```
 
 El servicio bloquea el ingreso y consulta los pesajes dentro de una transacción.
 Una restricción única `(ingreso_id, etapa)` respalda la protección contra

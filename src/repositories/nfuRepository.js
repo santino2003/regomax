@@ -126,6 +126,7 @@ const obtenerRegistrosNFU = async (page = 1, limit = 10, filtros = {}) => {
         nfu.cliente_id,
         nfu.categoria,
         nfu.tipo,
+        nfu.ingreso_balanza_id,
         cn.empresa AS cliente_empresa,
         cn.cuit AS cliente_cuit
       FROM nfu 
@@ -236,6 +237,7 @@ const obtenerConFiltros = async (filtros = {}) => {
         nfu.cliente_id,
         nfu.categoria,
         nfu.tipo,
+        nfu.ingreso_balanza_id,
         cn.empresa AS cliente_empresa,
         cn.cuit AS cliente_cuit
       FROM nfu 
@@ -278,7 +280,20 @@ const obtenerConFiltros = async (filtros = {}) => {
   }
 };
 
+// Usa la misma conexión del pesaje final: ambos registros se confirman o revierten juntos.
+const insertarDesdeBalanza = async ({ ingresoId, fecha, cantidad, responsable, clienteId, categoria, tipo }, connection) => {
+  const fechaLocal = formatMySQLLocal(fecha);
+  const ahoraLocal = formatMySQLLocal(new Date());
+  if (!connection || !fechaLocal || !ahoraLocal) throw new Error('Datos de transacción NFU inválidos');
+  const result = await db.query(`INSERT INTO nfu
+    (fecha, cantidad, responsable, hora, cliente_id, categoria, tipo, ingreso_balanza_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  [fechaLocal.slice(0, 10) + ' 00:00:00', cantidad, responsable, ahoraLocal.slice(11), clienteId, categoria, tipo, ingresoId], connection);
+  return result.insertId;
+};
+
 module.exports = {
+  insertarDesdeBalanza,
   insertarNFU,
   obtenerTodosNFU,
   obtenerCantidadNFUPorFecha,

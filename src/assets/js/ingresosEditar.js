@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('empresaOrden').value = orden.selectedOptions[0]?.dataset.empresa || '';
     }
     function actualizarMotivo() {
-        for (const [id, valores] of [['empresaNFU', ['CNFU/NFU']], ['empresaLogistica', ['Logística']], ['empresaBasura', ['Basura', 'Acero', 'Proveedor', 'Visita']]]) {
+        for (const [id, valores] of [['empresaNFU', ['NFU', 'CNFU']], ['empresaLogistica', ['Logística']], ['empresaBasura', ['Basura', 'Acero', 'Proveedor', 'Visita']]]) {
             const campo = document.getElementById(id);
             campo.disabled = !valores.includes(motivo.value);
             campo.classList.toggle('d-none', campo.disabled);

@@ -1,4 +1,5 @@
 const nfuRepository = require('../repositories/nfuRepository');
+const clienteNFURepository = require('../repositories/clienteNFURepository');
 
 /**
  * Registrar un nuevo ingreso de NFU
@@ -81,7 +82,26 @@ const obtenerConFiltros = async (filtros) => {
   }
 };
 
+// La cantidad ya fue calculada desde los dos pesajes del servidor; nunca desde el body.
+const registrarIngresoDesdeBalanza = async (ingreso, cantidad, responsable, connection) => {
+  const fallo = message => Object.assign(new Error(message), { status: 409 });
+  if (!connection) throw fallo('El ingreso NFU requiere la transacción del pesaje.');
+  if (!['NFU', 'CNFU'].includes(ingreso.motivo)) throw fallo('Edite el ingreso y seleccione NFU o CNFU antes de pesar la salida.');
+  const clienteId = Number(ingreso.cliente_nfu_id);
+  if (!Number.isSafeInteger(clienteId) || clienteId <= 0 || !['Auto', 'Camion', 'Mix', 'Otros'].includes(ingreso.nfu_tipo)) {
+    throw fallo('Complete el cliente y el tipo de neumático editando el ingreso antes de pesar la salida.');
+  }
+  if (!Number.isFinite(cantidad) || cantidad < 0) throw fallo('La diferencia de pesajes no es válida.');
+  const cliente = await clienteNFURepository.obtenerPorId(clienteId, connection);
+  if (!cliente) throw fallo('El cliente NFU ya no existe. Revise el ingreso.');
+  if (cantidad === 0) return { id: null, cantidad: 0, categoria: ingreso.motivo };
+  const id = await nfuRepository.insertarDesdeBalanza({ ingresoId: ingreso.id, fecha: ingreso.fecha_movimiento,
+    cantidad, responsable, clienteId, categoria: ingreso.motivo, tipo: ingreso.nfu_tipo }, connection);
+  return { id, cantidad, categoria: ingreso.motivo };
+};
+
 module.exports = {
+  registrarIngresoDesdeBalanza,
   registrarIngresoNFU,
   obtenerTodosNFU,
   obtenerRegistrosNFU,

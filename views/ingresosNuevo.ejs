@@ -99,7 +99,8 @@
                         <label for="motivoIngreso" class="form-label">Motivo de ingreso <span class="text-danger">*</span></label>
                         <select class="form-select" id="motivoIngreso" name="motivo" required aria-controls="camposNFU camposLogistica camposBasura camposVehiculo">
                             <option value="">Seleccione un motivo</option>
-                            <option value="CNFU/NFU">CNFU/NFU</option>
+                            <option value="NFU">NFU</option>
+                            <option value="CNFU">CNFU</option>
                             <option value="Logística">Logística</option>
                             <option value="Basura">Basura</option>
                             <option value="Acero">Acero</option>
@@ -108,7 +109,7 @@
                         </select>
                     </div>
                     <fieldset id="camposNFU" class="d-none" disabled>
-                        <legend class="fs-6">Datos del ingreso CNFU/NFU</legend>
+                        <legend class="fs-6">Datos del ingreso NFU o CNFU</legend>
                         <% if (errorClientes) { %>
                             <div class="alert alert-warning" role="alert">No se pudieron cargar las empresas. Recargue la página para intentar nuevamente.</div>
                         <% } else if (!clientes.length) { %>

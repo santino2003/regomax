@@ -216,9 +216,15 @@ La recepción de balanzas por WebSocket y su API REST se documentan en
 [docs/balanzas.md](docs/balanzas.md), con variables de Railway y comandos de consulta.
 Para los tickets con pesaje inicial y final, crear primero la tabla con
 `src/scripts/balanza_pesajes_table.sql`. Se habilitan para vehículos ingresados
-de CNFU/NFU, Logística, Basura y Acero; Balanzas requiere el permiso propio
+de NFU, CNFU, Logística, Basura y Acero; Balanzas requiere el permiso propio
 `balanzas:operate` (o rol administrador), asignable desde Usuarios en la categoría
 BALANZAS. Después de asignarlo, volver a iniciar sesión para renovar los permisos.
+NFU y CNFU son motivos separados con los mismos campos. Al confirmar el peso
+de salida se registra automáticamente la diferencia de balanza en `nfu`, con
+la categoría, cliente y tipo del ingreso, sin duplicar los pesajes confirmados.
+En bases existentes aplicar una vez `src/scripts/balanza_nfu_integracion.sql`.
+Los ingresos antiguos con motivo CNFU/NFU deben editarse para elegir su categoría
+y completar los datos que falten antes del pesaje de salida.
 
 Las pruebas de los servicios son unitarias y se guardan en un archivo por servicio:
 `tests/<nombreService>.test.js`. Los repositorios, otros servicios, las conexiones,

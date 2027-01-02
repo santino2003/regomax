@@ -15,7 +15,8 @@
                 <div class="col-md-6">
                     <label for="motivoEditar" class="form-label">Motivo *</label>
                     <select id="motivoEditar" name="motivo" class="form-select" required>
-                        <% const motivos = movimiento.motivo === 'Personal' ? ['Personal'] : ['CNFU/NFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita']; if (!motivos.includes(movimiento.motivo)) motivos.push(movimiento.motivo); %>
+                        <% const motivos = movimiento.motivo === 'Personal' ? ['Personal'] : ['NFU', 'CNFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita']; if (!motivos.includes(movimiento.motivo) && movimiento.motivo !== 'CNFU/NFU') motivos.push(movimiento.motivo); %>
+                        <option value="">Seleccione un motivo</option>
                         <% motivos.forEach(motivo => { %><option value="<%= motivo %>" <%= movimiento.motivo === motivo ? 'selected' : '' %>><%= motivo %></option><% }); %>
                     </select>
                 </div>
@@ -33,8 +34,15 @@
                 <% if (errorClientes) { %><p class="text-warning">No se pudieron cargar las empresas. Recargue para intentar nuevamente.</p><% } %>
                 <select id="cliente_id" name="cliente_id" class="form-select" required>
                     <option value="">Seleccionar empresa</option>
-                    <% if (movimiento.motivo === 'CNFU/NFU' && movimiento.empresa) { %><option value="actual" selected><%= movimiento.empresa %> (actual)</option><% } %>
+                    <% if (['NFU', 'CNFU', 'CNFU/NFU'].includes(movimiento.motivo) && movimiento.empresa && movimiento.cliente_nfu_id) { %><option value="actual" selected><%= movimiento.empresa %> (actual)</option><% } %>
                     <% clientes.forEach(cliente => { %><option value="<%= cliente.id %>"><%= cliente.empresa %> — <%= cliente.cuit %></option><% }); %>
+                </select>
+                <label for="tipoNfuEditar" class="form-label mt-3">Tipo de neumático *</label>
+                <select id="tipoNfuEditar" name="tipo" class="form-select" required>
+                    <option value="">Seleccionar tipo</option>
+                    <% for (const [valor, etiqueta] of [['Auto', 'Auto'], ['Camion', 'Camión'], ['Mix', 'Mix'], ['Otros', 'Otros']]) { %>
+                        <option value="<%= valor %>" <%= movimiento.nfu_tipo === valor ? 'selected' : '' %>><%= etiqueta %></option>
+                    <% } %>
                 </select>
             </fieldset>
             <fieldset id="empresaLogistica" class="mb-3">

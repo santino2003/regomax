@@ -90,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function actualizarMotivo() {
-        const esNFU = motivo.value === 'CNFU/NFU';
+        const esNFU = ['NFU', 'CNFU'].includes(motivo.value);
         const esLogistica = motivo.value === 'Logística';
         const esEmpresaManual = ['Basura', 'Acero', 'Proveedor', 'Visita'].includes(motivo.value);
         empresaBasura.required = motivo.value !== 'Visita';
@@ -151,6 +151,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const campos = {
             tipo_movimiento: 'INGRESO',
             motivo: motivo.value,
+            tipo: ['NFU', 'CNFU'].includes(motivo.value) ? document.getElementById('tipo').value : undefined,
             cliente_id: empresa.value,
             orden_venta_id: motivo.value === 'Logística' ? ordenVenta.value : undefined,
             empresa_ingreso_id: ['Basura', 'Acero', 'Proveedor', 'Visita'].includes(motivo.value) ? empresaBasura.value : undefined,

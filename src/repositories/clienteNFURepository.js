@@ -51,9 +51,9 @@ class ClienteNFURepository {
         }
     }
 
-    async obtenerPorId(id) {
+    async obtenerPorId(id, connection = null) {
         try {
-            const result = await db.query('SELECT * FROM clientes_nfu WHERE id = ?', [id]);
+            const result = await db.query('SELECT * FROM clientes_nfu WHERE id = ?', [id], connection);
             return result[0] || null;
         } catch (error) {
             console.error('Error al obtener cliente NFU por ID:', error);

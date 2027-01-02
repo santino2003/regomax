@@ -2,8 +2,9 @@ const db = require('../config/db');
 const repository = require('../repositories/balanzaTicketRepository');
 const movimientos = require('../repositories/movimientoIngresoRepository');
 const events = require('./balanzaTicketEvents');
+const nfuService = require('./nfuService');
 
-const MOTIVOS = new Set(['CNFU/NFU', 'Logística', 'Basura', 'Acero']);
+const MOTIVOS = new Set(['NFU', 'CNFU', 'CNFU/NFU', 'Logística', 'Basura', 'Acero']);
 function error(message, status = 409) {
     return Object.assign(new Error(message), { status });
 }
@@ -73,7 +74,14 @@ function createBalanzaTicketService(balanzaService) {
                 if (etapa === 'FINAL' && Date.parse(reading.timestamp) <= Date.parse(inicial.timestamp_lectura)) {
                     throw error('El pesaje final requiere una lectura posterior al inicial.');
                 }
-                return repository.guardar(Number(ingresoId), etapa, reading, responsable, connection);
+                const pesaje = await repository.guardar(Number(ingresoId), etapa, reading, responsable, connection);
+                if (etapa === 'FINAL' && ['NFU', 'CNFU', 'CNFU/NFU'].includes(ingreso.motivo)) {
+                    const diferencia = Math.round(Math.abs(bruto(inicial.peso_kg, inicial.tara_kg, inicial.tipo_peso)
+                        - bruto(reading.pesoKg, reading.taraKg, reading.tipoPeso)) * 1000) / 1000;
+                    const nfu = await nfuService.registrarIngresoDesdeBalanza(ingreso, diferencia, responsable, connection);
+                    return { ...pesaje, nfu };
+                }
+                return pesaje;
             });
             events.emit('changed'); // Sólo después del commit; no notificar un pesaje que se revirtió.
             return result;

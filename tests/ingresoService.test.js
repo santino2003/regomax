@@ -68,7 +68,7 @@ test('Ingresos: editar rechaza un egreso o un movimiento inexistente sin actuali
 });
 
 test('Ingresos: un ingreso con egreso queda cerrado para todos los motivos y no permite reemplazar adjuntos', async () => {
-  for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita', 'Personal']) {
+  for (const motivo of ['NFU', 'CNFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita', 'Personal']) {
     const f = crearContexto();
     const actual = { id: 7, tipo_movimiento: 'INGRESO', motivo, nombre: 'Ana', apellido: 'García',
       patente: 'AB123CD', archivo_jpg: '/uploads/ingresos/original.pdf' };
@@ -338,9 +338,36 @@ test('Ingresos: registrar rechaza tipos de movimiento distintos de INGRESO y EGR
 
 test('Ingresos: registrar toma la empresa del cliente consultado y no de la entrada recibida', async () => {
   const f = crearContexto();
-  const resultado = await f.servicio.registrarMovimiento({ ...movimiento, motivo: 'CNFU/NFU', cliente_id: '2', empresa: 'Empresa manipulada' });
+  const resultado = await f.servicio.registrarMovimiento({ ...movimiento, motivo: 'NFU', tipo: 'Camion', cliente_id: '2', empresa: 'Empresa manipulada' });
   assert.equal(resultado.empresa, 'Empresa de prueba');
   assert.deepEqual(f.clientes.obtenerPorId.mock.calls[0].arguments, [2]);
+});
+
+test('Ingresos: NFU y CNFU son motivos independientes con el mismo cliente y tipo de neumático', async () => {
+  for (const motivo of ['NFU', 'CNFU']) {
+    const f = crearContexto();
+    const result = await f.servicio.registrarMovimiento({ ...movimiento, motivo, cliente_id: '2', tipo: 'Camion', cantidad: 9999 });
+    assert.equal(result.motivo, motivo);
+    assert.equal(result.cliente_nfu_id, 2);
+    assert.equal(result.nfu_tipo, 'Camion');
+    assert.equal(result.cantidad, undefined);
+    assert.equal(result.estado_ingreso, 'EN_ESPERA');
+  }
+  const f = crearContexto();
+  await assert.rejects(f.servicio.registrarMovimiento({ ...movimiento, motivo: 'CNFU/NFU', cliente_id: 2, tipo: 'Auto' }), /Seleccione NFU o CNFU/);
+  for (const tipo of [undefined, null, '', 'Inventado']) {
+    await assert.rejects(f.servicio.registrarMovimiento({ ...movimiento, motivo: 'CNFU', cliente_id: 2, tipo }), /tipo de neumático/);
+  }
+});
+
+test('Ingresos: al editar un registro antiguo se exige elegir NFU/CNFU y se conserva su cliente por identificador', async () => {
+  const f = crearContexto();
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ id: 7, tipo_movimiento: 'INGRESO', motivo: 'CNFU/NFU', empresa: 'Cliente histórico', cliente_nfu_id: 2 }));
+  const result = await f.servicio.editarIngreso(7, { ...movimiento, motivo: 'CNFU', cliente_id: 'actual', tipo: 'Mix' });
+  assert.equal(result.motivo, 'CNFU');
+  assert.equal(result.cliente_nfu_id, 2);
+  assert.equal(result.empresa, 'Cliente histórico');
+  assert.equal(result.nfu_tipo, 'Mix');
 });
 
 test('Ingresos: seleccionar un cliente también resuelve la empresa en un egreso', async () => {
@@ -348,10 +375,10 @@ test('Ingresos: seleccionar un cliente también resuelve la empresa en un egreso
   assert.equal((await f.servicio.registrarMovimiento({ ...movimiento, tipo_movimiento: 'EGRESO', cliente_id: 2 })).empresa, 'Empresa de prueba');
 });
 
-test('Ingresos: un ingreso CNFU/NFU exige un identificador de empresa válido antes de consultarla', async () => {
+test('Ingresos: un ingreso NFU exige un identificador de empresa válido antes de consultarla', async () => {
   const f = crearContexto();
   for (const cliente_id of [undefined, null, '', 0, '01', '-1', '1.5', 'abc', true, Number.MAX_SAFE_INTEGER + 1]) {
-    await assert.rejects(f.servicio.registrarMovimiento({ ...movimiento, motivo: 'CNFU/NFU', cliente_id }), {
+    await assert.rejects(f.servicio.registrarMovimiento({ ...movimiento, motivo: 'NFU', tipo: 'Auto', cliente_id }), {
       status: 400, message: 'Seleccione una empresa válida.'
     });
   }
@@ -383,9 +410,9 @@ test('Ingresos: dar egreso conserva los datos originales, vincula la salida y us
 });
 
 test('Ingresos: todos los motivos de vehículos empiezan en espera aunque el cliente envíe otro estado', async () => {
-  for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita']) {
+  for (const motivo of ['NFU', 'CNFU', 'Logística', 'Basura', 'Acero', 'Proveedor', 'Visita']) {
     const f = crearContexto();
-    const resultado = await f.servicio.registrarMovimiento({ ...movimiento, motivo, cliente_id: 2,
+    const resultado = await f.servicio.registrarMovimiento({ ...movimiento, motivo, tipo: 'Auto', cliente_id: 2,
       empresa_ingreso_id: 3, orden_venta_id: 5, estado_ingreso: 'INGRESADO', fecha_espera: '2000-01-01' });
     assert.equal(resultado.estado_ingreso, 'EN_ESPERA', motivo);
     assert.equal(resultado.fecha_espera, undefined);

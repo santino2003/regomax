@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { loadModule } = require('../test-support/loadModule');
 const { createBalanzaService } = require('../src/services/balanzaService');
 const { balanzasConfig } = require('../src/config/balanzas');
+const { withTransaction } = require('../src/utils/transaction');
 
 function conectarBalanzaReal(f, trama = '\u000210 000980000000') {
     let time = Date.parse(f.data.timestamp);
@@ -26,7 +27,8 @@ function contexto() {
         committed = true;
         return result;
     }) };
-    const ingreso = { id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'INGRESADO', motivo: 'CNFU/NFU' };
+    const ingreso = { id: 7, tipo_movimiento: 'INGRESO', estado_ingreso: 'INGRESADO', motivo: 'NFU',
+        cliente_nfu_id: 2, nfu_tipo: 'Camion', fecha_movimiento: new Date('2026-12-30T14:00:00Z') };
     const movimientos = { obtenerParaEgreso: mock.fn(async () => ingreso), obtenerEgreso: mock.fn(async () => null) };
     const repository = {
         contar: mock.fn(async () => 1), listar: mock.fn(async () => []), obtenerPesajes: mock.fn(async () => []),
@@ -36,12 +38,13 @@ function contexto() {
         trama: '\u000210 000980000000', timestamp: '2026-12-30T15:00:00.000Z', receivedAt: '2026-12-30T15:00:00.001Z' };
     const balanza = { requireConfirmableReading: mock.fn(() => reading) };
     const events = { emit: mock.fn(() => assert.equal(committed, true, 'No emitir antes de confirmar la transacción')) };
+    const nfu = { registrarIngresoDesdeBalanza: mock.fn(async (ingreso, cantidad) => ({ id: cantidad ? 99 : null, cantidad, categoria: ingreso.motivo })) };
     const { createBalanzaTicketService } = loadModule('src/services/balanzaTicketService.js', {
         '../config/db': db, '../repositories/balanzaTicketRepository': repository,
-        '../repositories/movimientoIngresoRepository': movimientos, './balanzaTicketEvents': events
+        '../repositories/movimientoIngresoRepository': movimientos, './balanzaTicketEvents': events, './nfuService': nfu
     });
     const data = { etapa: 'INICIAL', balanzaId: 'BALANZA-01', timestamp: reading.timestamp };
-    return { service: createBalanzaTicketService(balanza), db, connection, ingreso, movimientos, repository, balanza, reading, events, data };
+    return { service: createBalanzaTicketService(balanza), db, connection, ingreso, movimientos, repository, balanza, reading, events, data, nfu };
 }
 
 test('Tickets: confirma el peso inicial exclusivamente desde la balanza y notifica después del commit', async () => {
@@ -55,10 +58,53 @@ test('Tickets: confirma el peso inicial exclusivamente desde la balanza y notifi
     assert.deepEqual(f.repository.obtenerPesajes.mock.calls[0].arguments, [7, f.connection]);
     assert.deepEqual(f.balanza.requireConfirmableReading.mock.calls[0].arguments, ['BALANZA-01', f.data.timestamp]);
     assert.deepEqual(f.events.emit.mock.calls[0].arguments, ['changed']);
+    assert.equal(f.nfu.registrarIngresoDesdeBalanza.mock.callCount(), 0);
+});
+
+test('NFU/CNFU: al pesar la salida suma una vez la diferencia de ambos brutos, con la categoría del ingreso', async () => {
+    for (const motivo of ['NFU', 'CNFU']) {
+        const f = contexto();
+        f.ingreso.motivo = motivo;
+        // Entrada: neto 980 + tara 120 = bruto 1100. Salida: bruto 980. Diferencia: 120.
+        const pesajes = [{ etapa: 'INICIAL', peso_kg: '980.000', tara_kg: '120.000', tipo_peso: 'neto', timestamp_lectura: '2026-12-30T14:00:00Z' }];
+        f.repository.obtenerPesajes.mock.mockImplementation(async () => pesajes);
+        f.repository.guardar.mock.mockImplementation(async (id, etapa, reading) => {
+            pesajes.push({ etapa });
+            return { id: 42, etapa, ...reading };
+        });
+        const result = await f.service.confirmar(7, { ...f.data, etapa: 'FINAL', cantidad: 999999, categoria: 'Otra', cliente_id: 88 }, 'operador');
+        assert.deepEqual(f.nfu.registrarIngresoDesdeBalanza.mock.calls[0].arguments, [f.ingreso, 120, 'operador', f.connection]);
+        assert.deepEqual(result.nfu, { id: 99, cantidad: 120, categoria: motivo });
+        await assert.rejects(f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador'), /ya fue confirmado/);
+        assert.equal(f.nfu.registrarIngresoDesdeBalanza.mock.callCount(), 1);
+    }
+});
+
+test('NFU/CNFU: si falla el ingreso de material se revierte la transacción del pesaje final', async () => {
+    const f = contexto();
+    for (const name of ['beginTransaction', 'commit', 'rollback', 'release']) f.connection[name] = mock.fn(async () => {});
+    f.db.withTransaction.mock.mockImplementation(work => withTransaction({ getConnection: async () => f.connection }, work));
+    f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', peso_kg: 1200, tara_kg: 0, tipo_peso: 'bruto', timestamp_lectura: '2026-12-30T14:00:00Z' }]);
+    f.nfu.registrarIngresoDesdeBalanza.mock.mockImplementation(async () => { throw new Error('Fallo SQL NFU'); });
+    await assert.rejects(f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador'), /Fallo SQL NFU/);
+    assert.equal(f.repository.guardar.mock.callCount(), 1);
+    assert.equal(f.connection.rollback.mock.callCount(), 1);
+    assert.equal(f.connection.commit.mock.callCount(), 0);
+    assert.equal(f.events.emit.mock.callCount(), 0);
+});
+
+test('Pesajes: otros motivos no suman material en NFU al confirmar la salida', async () => {
+    for (const motivo of ['Logística', 'Basura', 'Acero']) {
+        const f = contexto();
+        f.ingreso.motivo = motivo;
+        f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', timestamp_lectura: '2026-12-30T14:00:00Z' }]);
+        await f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador');
+        assert.equal(f.nfu.registrarIngresoDesdeBalanza.mock.callCount(), 0);
+    }
 });
 
 test('Tickets: sólo admite los cuatro motivos vehiculares después de dar ingreso', async () => {
-    for (const motivo of ['CNFU/NFU', 'Logística', 'Basura', 'Acero']) {
+    for (const motivo of ['NFU', 'CNFU', 'CNFU/NFU', 'Logística', 'Basura', 'Acero']) {
         const f = contexto();
         f.ingreso.motivo = motivo;
         assert.equal((await f.service.confirmar(7, f.data, 'operador')).etapa, 'INICIAL');
@@ -100,7 +146,7 @@ test('Tickets: exige para el final una lectura posterior a la inicial y conserva
     const f = contexto();
     f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', timestamp_lectura: f.reading.timestamp }]);
     await assert.rejects(f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador'), /posterior/);
-    f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', timestamp_lectura: '2026-12-30T14:00:00.000Z' }]);
+    f.repository.obtenerPesajes.mock.mockImplementation(async () => [{ etapa: 'INICIAL', peso_kg: 1200, tara_kg: 0, tipo_peso: 'bruto', timestamp_lectura: '2026-12-30T14:00:00.000Z' }]);
     assert.equal((await f.service.confirmar(7, { ...f.data, etapa: 'FINAL' }, 'operador')).pesoKg, 980);
 });
 
@@ -135,7 +181,7 @@ test('Pesajes: confirma cero con la lectura más reciente aunque el agente retra
         f.repository.obtenerPesajes.mock.mockImplementation(async () => {
             balanza.advance(2000);
             balanza.send();
-            return etapa === 'FINAL' ? [{ etapa: 'INICIAL', timestamp_lectura: '2026-12-30T14:00:00.000Z' }] : [];
+            return etapa === 'FINAL' ? [{ etapa: 'INICIAL', peso_kg: 0, tara_kg: 0, tipo_peso: 'bruto', timestamp_lectura: '2026-12-30T14:00:00.000Z' }] : [];
         });
         const result = await f.service.confirmar(7, { ...f.data, etapa }, 'operador');
         assert.equal(result.pesoKg, 0);

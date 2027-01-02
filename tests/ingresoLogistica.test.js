@@ -74,7 +74,7 @@ test('Ingresos logística: elegir una orden completa la empresa y cambiar de mot
   assert.equal(elemento('empresaLogistica').value, 'Otra empresa');
   // El DOM real actualiza selectedOptions al limpiar el valor del select.
   Object.defineProperty(orden, 'selectedOptions', { get() { return orden.value ? [{ dataset: { clienteFinal: 'Otra empresa' } }] : []; } });
-  motivo.value = 'CNFU/NFU';
+  motivo.value = 'NFU';
   motivo.eventos.change();
   assert.equal(orden.value, '');
   assert.equal(elemento('empresaLogistica').value, '');

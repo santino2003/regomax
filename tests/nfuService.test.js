@@ -6,13 +6,55 @@ mock.method(console, 'error', () => {});
 
 function crearContexto(reemplazos = {}) {
   const repositorio = {
-    insertarNFU: mock.fn(async () => 42), obtenerTodosNFU: mock.fn(async () => []),
+    insertarNFU: mock.fn(async () => 42), insertarDesdeBalanza: mock.fn(async () => 43), obtenerTodosNFU: mock.fn(async () => []),
     obtenerRegistrosNFU: mock.fn(async () => ({ data: [], pagination: {} })),
     obtenerConFiltros: mock.fn(async () => []), ...reemplazos
   };
-  return { repositorio, servicio: cargarServicio('nfuService', { '../repositories/nfuRepository': repositorio }) };
+  const clientes = { obtenerPorId: mock.fn(async id => ({ id, empresa: 'Cliente de prueba' })) };
+  return { repositorio, clientes, servicio: cargarServicio('nfuService', {
+    '../repositories/nfuRepository': repositorio, '../repositories/clienteNFURepository': clientes
+  }) };
 }
 const argumentos = ['2026-01-15', '12.75', 'operador', 2, 'NFU', 'Camión'];
+
+test('NFU/CNFU: registra la diferencia de balanza bajo la categoría y cliente del ingreso', async () => {
+  for (const motivo of ['NFU', 'CNFU']) {
+    const f = crearContexto();
+    const connection = {};
+    const ingreso = { id: 7, motivo, cliente_nfu_id: 2, nfu_tipo: 'Camion', fecha_movimiento: new Date('2027-01-02T12:00:00Z') };
+    assert.deepEqual(await f.servicio.registrarIngresoDesdeBalanza(ingreso, 20, 'operador', connection), { id: 43, cantidad: 20, categoria: motivo });
+    assert.deepEqual(f.repositorio.insertarDesdeBalanza.mock.calls[0].arguments, [{
+      ingresoId: 7, fecha: ingreso.fecha_movimiento, cantidad: 20, responsable: 'operador', clienteId: 2, categoria: motivo, tipo: 'Camion'
+    }, connection]);
+    assert.deepEqual(f.clientes.obtenerPorId.mock.calls[0].arguments, [2, connection]);
+    assert.equal(f.repositorio.insertarNFU.mock.callCount(), 0);
+  }
+});
+
+test('NFU/CNFU: una diferencia cero no crea kilos ni registros de material', async () => {
+  const f = crearContexto();
+  const ingreso = { id: 7, motivo: 'CNFU', cliente_nfu_id: 2, nfu_tipo: 'Mix' };
+  assert.deepEqual(await f.servicio.registrarIngresoDesdeBalanza(ingreso, 0, 'operador', {}), { id: null, cantidad: 0, categoria: 'CNFU' });
+  assert.equal(f.repositorio.insertarDesdeBalanza.mock.callCount(), 0);
+});
+
+test('NFU/CNFU: no adivina categorías antiguas, clientes o tipos ni admite diferencias inválidas', async () => {
+  const base = { id: 7, motivo: 'NFU', cliente_nfu_id: 2, nfu_tipo: 'Auto' };
+  for (const cambio of [{ motivo: 'CNFU/NFU' }, { motivo: 'Acero' }, { cliente_nfu_id: null }, { nfu_tipo: null }, { nfu_tipo: 'Inventado' }]) {
+    const f = crearContexto();
+    await assert.rejects(f.servicio.registrarIngresoDesdeBalanza({ ...base, ...cambio }, 20, 'operador', {}), { status: 409 });
+    assert.equal(f.repositorio.insertarDesdeBalanza.mock.callCount(), 0);
+  }
+  for (const cantidad of [-20, NaN, Infinity, '20']) {
+    const f = crearContexto();
+    await assert.rejects(f.servicio.registrarIngresoDesdeBalanza(base, cantidad, 'operador', {}), { status: 409 });
+    assert.equal(f.repositorio.insertarDesdeBalanza.mock.callCount(), 0);
+  }
+  const f = crearContexto();
+  await assert.rejects(f.servicio.registrarIngresoDesdeBalanza(base, 20, 'operador', null), { status: 409 });
+  f.clientes.obtenerPorId.mock.mockImplementation(async () => null);
+  await assert.rejects(f.servicio.registrarIngresoDesdeBalanza(base, 20, 'operador', {}), /cliente NFU ya no existe/);
+});
 
 test('NFU: registrar convierte una cantidad decimal y conserva los datos del ingreso', async () => {
   const f = crearContexto();

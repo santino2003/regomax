@@ -108,6 +108,9 @@ class IngresoService {
 
     async registrarMovimiento(datos, archivo) {
         const movimiento = this.validarCamposMovimiento(datos);
+        if (movimiento.motivo === 'CNFU/NFU') throw this.errorValidacion('Seleccione NFU o CNFU como motivo de ingreso.');
+        const esNFU = ['NFU', 'CNFU'].includes(movimiento.motivo);
+        if (esNFU) movimiento.nfu_tipo = this.validarTipoNFU(datos.tipo);
         if (movimiento.motivo === 'Personal') throw this.errorValidacion('Utilice la opción Ingreso de personal.');
         if (movimiento.tipo_movimiento === 'INGRESO') movimiento.estado_ingreso = 'EN_ESPERA';
         if (archivo) movimiento.archivo_jpg = `/uploads/ingresos/${archivo.filename}`;
@@ -135,7 +138,7 @@ class IngresoService {
                 return movimientoIngresoRepository.crear(movimiento, connection);
             });
         }
-        if (datos.cliente_id || (movimiento.tipo_movimiento === 'INGRESO' && movimiento.motivo === 'CNFU/NFU')) {
+        if (datos.cliente_id || esNFU) {
             const clienteId = String(datos.cliente_id ?? '');
             if (!/^[1-9]\d*$/.test(clienteId) || !Number.isSafeInteger(Number(clienteId))) {
                 throw this.errorValidacion('Seleccione una empresa válida.');
@@ -145,6 +148,7 @@ class IngresoService {
                 throw this.errorValidacion('La empresa seleccionada no existe.');
             }
             movimiento.empresa = cliente.empresa;
+            if (esNFU) movimiento.cliente_nfu_id = Number(cliente.id);
         }
         return movimientoIngresoRepository.crear(movimiento);
     }
@@ -154,6 +158,7 @@ class IngresoService {
             throw this.errorValidacion('Seleccione un ingreso válido.');
         }
         const movimiento = this.validarCamposMovimiento({ ...datos, tipo_movimiento: 'INGRESO' });
+        if (movimiento.motivo === 'CNFU/NFU') throw this.errorValidacion('Seleccione NFU o CNFU como motivo de ingreso.');
         return db.withTransaction(async connection => {
             const actual = await movimientoIngresoRepository.obtenerParaEgreso(Number(id), connection);
             if (!actual) throw this.errorValidacion('El ingreso no existe.', 404);
@@ -164,19 +169,24 @@ class IngresoService {
             if ((actual.motivo === 'Personal') !== (movimiento.motivo === 'Personal')) throw this.errorValidacion('Los ingresos de personal deben conservar ese motivo.');
             movimiento.orden_venta_id = null;
             movimiento.empresa_ingreso_id = null;
+            movimiento.cliente_nfu_id = null;
+            movimiento.nfu_tipo = null;
             movimiento.archivo_jpg = archivo ? `/uploads/ingresos/${archivo.filename}` : actual.archivo_jpg;
             if (datos.descripcion === undefined && actual.descripcion !== undefined) movimiento.descripcion = actual.descripcion;
             if (movimiento.motivo === 'Personal') {
                 Object.assign(movimiento, personalService.validarDatos({ ...datos, nombre: movimiento.nombre, apellido: movimiento.apellido, descripcion: movimiento.descripcion }));
-            } else if (movimiento.motivo === 'CNFU/NFU') {
-                if (datos.cliente_id === 'actual' && actual.motivo === 'CNFU/NFU' && actual.empresa) {
+            } else if (['NFU', 'CNFU'].includes(movimiento.motivo)) {
+                movimiento.nfu_tipo = this.validarTipoNFU(datos.tipo ?? actual.nfu_tipo);
+                if (datos.cliente_id === 'actual' && ['NFU', 'CNFU', 'CNFU/NFU'].includes(actual.motivo) && actual.empresa && actual.cliente_nfu_id) {
                     movimiento.empresa = actual.empresa;
+                    movimiento.cliente_nfu_id = actual.cliente_nfu_id;
                 } else {
                     const clienteId = String(datos.cliente_id ?? '');
                     if (!/^[1-9]\d*$/.test(clienteId) || !Number.isSafeInteger(Number(clienteId))) throw this.errorValidacion('Seleccione una empresa válida.');
                     const cliente = await clienteNFURepository.obtenerPorId(Number(clienteId));
                     if (!cliente?.empresa) throw this.errorValidacion('La empresa seleccionada no existe.');
                     movimiento.empresa = cliente.empresa;
+                    movimiento.cliente_nfu_id = Number(cliente.id);
                 }
             } else if (movimiento.motivo === 'Logística') {
                 const ordenId = String(datos.orden_venta_id ?? '');
@@ -248,9 +258,15 @@ class IngresoService {
                 ...(ingreso.orden_venta_id != null ? { orden_venta_id: ingreso.orden_venta_id } : {}),
                 ...(ingreso.personal_id != null ? { personal_id: ingreso.personal_id, auto: ingreso.auto, cargo: ingreso.cargo, turno: ingreso.turno } : {}),
                 ...(ingreso.descripcion !== undefined ? { descripcion: ingreso.descripcion } : {}),
-                ...(ingreso.empresa_ingreso_id != null ? { empresa_ingreso_id: ingreso.empresa_ingreso_id } : {})
+                ...(ingreso.empresa_ingreso_id != null ? { empresa_ingreso_id: ingreso.empresa_ingreso_id } : {}),
+                ...(ingreso.cliente_nfu_id != null ? { cliente_nfu_id: ingreso.cliente_nfu_id, nfu_tipo: ingreso.nfu_tipo } : {})
             }, connection);
         });
+    }
+
+    validarTipoNFU(tipo) {
+        if (!['Auto', 'Camion', 'Mix', 'Otros'].includes(tipo)) throw this.errorValidacion('Seleccione un tipo de neumático válido.');
+        return tipo;
     }
 
     errorValidacion(message, status = 400) {

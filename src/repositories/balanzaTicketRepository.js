@@ -5,7 +5,7 @@ const from = `FROM ingresos_egresos ingreso
     LEFT JOIN balanza_pesajes inicial ON inicial.ingreso_id = ingreso.id AND inicial.etapa = 'INICIAL'
     LEFT JOIN balanza_pesajes final ON final.ingreso_id = ingreso.id AND final.etapa = 'FINAL'`;
 const baseWhere = `ingreso.tipo_movimiento = 'INGRESO' AND ingreso.estado_ingreso = 'INGRESADO'
-    AND ingreso.motivo IN ('CNFU/NFU', 'Logística', 'Basura', 'Acero')`;
+    AND ingreso.motivo IN ('NFU', 'CNFU', 'CNFU/NFU', 'Logística', 'Basura', 'Acero')`;
 
 function where(estado, filtros) {
     let sql = baseWhere;

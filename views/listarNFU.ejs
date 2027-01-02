@@ -132,7 +132,9 @@
                                             <% } %>
                                         </td>
                                         <td><%= ingreso.tipo || '-' %></td>
-                                        <td><%= ingreso.cantidad %></td>
+                                        <td><%= ingreso.cantidad %>
+                                            <% if (ingreso.ingreso_balanza_id) { %><small class="d-block text-muted">Registrado por balanza</small><% } %>
+                                        </td>
                                     </tr>
                                 <% }); %>
                             <% } else { %>

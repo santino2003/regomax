@@ -234,6 +234,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || data.message || 'No se pudo guardar el pesaje.');
             result.textContent = `${patente}: pesaje ${etapa === 'INICIAL' ? 'entrada' : 'salida'} confirmado · ${kg(data.pesaje.pesoKg)} ${data.pesaje.tipoPeso}.`;
+            if (data.pesaje.nfu) {
+                result.textContent += data.pesaje.nfu.cantidad > 0
+                    ? ` Se sumaron ${kg(data.pesaje.nfu.cantidad)} a ${data.pesaje.nfu.categoria}.`
+                    : ' Sin diferencia de peso para sumar.';
+            }
             result.className = 'small text-success';
         } catch (error) {
             result.textContent = error.message;
