@@ -13,6 +13,9 @@
         <% if (egresoRegistrado) { %>
             <div class="alert alert-success" role="status">Egreso registrado correctamente.</div>
         <% } %>
+        <% if (typeof esperaEliminada !== 'undefined' && esperaEliminada) { %>
+            <div class="alert alert-success" role="status">Espera eliminada correctamente.</div>
+        <% } %>
         <form action="/ingresos/listado" method="get" class="card card-body mb-4">
             <div class="row g-3">
                 <% for (const [campo, etiqueta, limite, ayuda] of [['persona', 'Nombre y apellido', 200, 'Ej.: Juan Pérez'], ['patente', 'Patente', 20, 'Ej.: AB123CD'], ['empresa', 'Empresa', 255, 'Nombre de la empresa']]) { %>
@@ -82,14 +85,23 @@
                                     <a href="/ingresos/<%= movimiento.id %>/detalle?page=<%= pagina %>" class="btn btn-sm btn-outline-primary" title="Ver detalles"
                                         aria-label="Ver detalles del movimiento <%= movimiento.id %>"><i class="bi bi-eye" aria-hidden="true"></i></a>
                                     <% if (enEspera && !movimiento.egreso_id && movimiento.motivo !== 'Personal') { %>
-                                        <button type="button" class="btn btn-sm btn-outline-success" title="Dar ingreso" data-dar-ingreso
+                                        <button type="button" class="btn btn-sm btn-outline-success" title="Ingresar" data-dar-ingreso
                                             data-ingreso-id="<%= movimiento.id %>"
                                             data-persona="<%= movimiento.nombre %> <%= movimiento.apellido %>"
                                             data-patente="<%= movimiento.patente || '—' %>"
                                             data-empresa="<%= movimiento.empresa || '—' %>"
                                             data-fecha="<%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_espera || movimiento.fecha_movimiento) %>"
-                                            aria-label="Dar ingreso al vehículo en espera <%= movimiento.id %>">
-                                            <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Dar ingreso
+                                            aria-label="Ingresar vehículo en espera <%= movimiento.id %>">
+                                            <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Ingresar
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger" title="Eliminar" data-eliminar-espera
+                                            data-ingreso-id="<%= movimiento.id %>"
+                                            data-persona="<%= movimiento.nombre %> <%= movimiento.apellido %>"
+                                            data-patente="<%= movimiento.patente || '—' %>"
+                                            data-empresa="<%= movimiento.empresa || '—' %>"
+                                            data-fecha="<%= fechaUtils.formatearFechaHoraLocal(movimiento.fecha_espera || movimiento.fecha_movimiento) %>"
+                                            aria-label="Eliminar espera del vehículo <%= movimiento.patente || movimiento.id %>">
+                                            <i class="bi bi-trash" aria-hidden="true"></i> Eliminar
                                         </button>
                                     <% } else if (movimiento.tipo_movimiento === 'INGRESO' && !enEspera && !movimiento.egreso_id) { %>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Dar egreso" data-dar-egreso
@@ -128,13 +140,14 @@
 </div>
 <% for (const [accion, titulo, color, indicacion, etiquetaFecha, aviso] of [
     ['ingreso', 'Ingreso', 'success', 'Verifique los datos antes de confirmar la entrada del vehículo en espera.', 'En espera desde', 'La entrada se registrará con la fecha y hora actuales.'],
-    ['egreso', 'Egreso', 'danger', 'Verifique los datos antes de registrar la salida.', 'Fecha de ingreso', 'La salida se registrará con la fecha y hora actuales.']
+    ['egreso', 'Egreso', 'danger', 'Verifique los datos antes de registrar la salida.', 'Fecha de ingreso', 'La salida se registrará con la fecha y hora actuales.'],
+    ['espera', 'EliminarEspera', 'danger', '¿El vehículo se retiró sin ingresar? Verifique los datos antes de eliminar la espera.', 'En espera desde', 'Se eliminarán este registro de espera y su adjunto, si lo tiene. No se registrará un ingreso ni un egreso. Esta acción no se puede deshacer.']
 ]) { %>
 <div class="modal fade" id="modal<%= titulo %>" tabindex="-1" aria-labelledby="titulo<%= titulo %>" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="titulo<%= titulo %>">Confirmar <%= accion %></h5>
+                <h5 class="modal-title" id="titulo<%= titulo %>"><%= accion === 'espera' ? 'Eliminar espera' : 'Confirmar ' + accion %></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
@@ -151,11 +164,11 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="button" class="btn btn-<%= color %>" id="confirmar<%= titulo %>">Confirmar <%= accion %></button>
+                <button type="button" class="btn btn-<%= color %>" id="confirmar<%= titulo %>"><%= accion === 'espera' ? 'Eliminar' : accion === 'ingreso' ? 'Ingresar' : 'Confirmar ' + accion %></button>
             </div>
         </div>
     </div>
 </div>
 <% } %>
-<script src="/assets/js/ingresosListado.js?v=en-espera-1"></script>
+<script src="/assets/js/ingresosListado.js?v=eliminar-espera-2"></script>
 <%- include('partials/footer') %>

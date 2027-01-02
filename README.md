@@ -172,6 +172,16 @@ se aplican al historial completo antes de paginar, y se conservan al navegar por
 las páginas o volver del detalle o la edición. Los vehículos en espera y los
 ingresos sin egreso mantienen la prioridad. **Limpiar** vuelve al historial completo.
 
+Los vehículos en `EN_ESPERA` tienen la acción **Eliminar espera** si se retiran
+sin ingresar. Un modal muestra patente, persona, empresa y fecha antes de
+confirmar. Se elimina únicamente la espera y su adjunto, sin generar ingreso ni
+egreso; los datos del padrón de la persona se conservan. El servidor vuelve a
+validar el estado dentro de una transacción, por lo que no permite eliminar un
+vehículo que otro operador ya ingresó, ni un movimiento con egreso vinculado.
+Utiliza el permiso existente `ingresos:create`, conserva los filtros y no
+requiere cambios de esquema. La ruta es
+`DELETE /api/ingresos/movimientos/:id/espera`.
+
 ## Descripción de ingresos y personal
 
 Todos los motivos de ingreso y el padrón de personal admiten una descripción

@@ -96,6 +96,15 @@ class MovimientoIngresoRepository {
         return { id: resultado.insertId, ...movimiento, estado_ingreso: estadoIngreso, fecha_espera: fechaEspera, fecha_movimiento: fechaMovimiento };
     }
 
+    async eliminarEspera(id, connection) {
+        const resultado = await db.query(`DELETE ingreso FROM ingresos_egresos ingreso
+            LEFT JOIN ingresos_egresos egreso ON egreso.ingreso_id = ingreso.id
+            WHERE ingreso.id = ? AND ingreso.tipo_movimiento = 'INGRESO'
+              AND ingreso.estado_ingreso = 'EN_ESPERA' AND ingreso.motivo <> 'Personal'
+              AND egreso.id IS NULL`, [id], connection);
+        return resultado.affectedRows === 1;
+    }
+
     async confirmarIngreso(id, connection) {
         const fechaMovimiento = new Date();
         fechaMovimiento.setMilliseconds(0);

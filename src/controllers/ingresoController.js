@@ -79,7 +79,8 @@ const ingresoController = {
             const resultado = await ingresoService.listarMovimientos(req.query.page, filtros);
             res.render('ingresosListado', {
                 title: 'Ingresos y egresos', username: req.user.username, ...resultado,
-                registrado: req.query.registrado === '1', egresoRegistrado: req.query.egreso === '1', errorListado: false, filtros
+                registrado: req.query.registrado === '1', egresoRegistrado: req.query.egreso === '1',
+                esperaEliminada: req.query.espera_eliminada === '1', errorListado: false, filtros
             });
         } catch (error) {
             if (!error.status) console.error('Error al listar ingresos y egresos:', error);
@@ -118,6 +119,23 @@ const ingresoController = {
             if (!error.status) console.error('Error al registrar egreso:', error);
             res.status(error.status || 500).json({ success: false,
                 error: error.status ? error.message : 'No se pudo registrar el egreso. Intente nuevamente.' });
+        }
+    },
+
+    async eliminarEspera(req, res) {
+        try {
+            const eliminado = await ingresoService.eliminarEspera(req.params.id);
+            balanzaTicketEvents.emit('changed');
+            if (typeof eliminado.archivo_jpg === 'string' && /^\/uploads\/ingresos\/[a-z0-9_-]+\.(jpe?g|pdf)$/i.test(eliminado.archivo_jpg)) {
+                await fs.unlink(path.join(getUploadPath('ingresos'), path.basename(eliminado.archivo_jpg))).catch(error => {
+                    if (error.code !== 'ENOENT') console.error('No se pudo limpiar el adjunto de la espera eliminada:', error);
+                });
+            }
+            res.json({ success: true, id: eliminado.id });
+        } catch (error) {
+            if (!error.status) console.error('Error al eliminar espera:', error);
+            res.status(error.status || 500).json({ success: false,
+                error: error.status ? error.message : 'No se pudo eliminar la espera. Intente nuevamente.' });
         }
     },
 

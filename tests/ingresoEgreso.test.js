@@ -10,7 +10,7 @@ const fechaUtils = require('../src/utils/fecha');
 mock.method(console, 'error', () => {});
 
 function crearRutas(registrarMovimiento = async id => ({ id: 42, ingreso_id: Number(id), tipo_movimiento: 'EGRESO' }), accion = 'egreso') {
-  const metodo = { ingreso: 'registrarIngreso', egreso: 'registrarEgreso', editar: 'editarIngreso' }[accion];
+  const metodo = { ingreso: 'registrarIngreso', egreso: 'registrarEgreso', editar: 'editarIngreso', espera: 'eliminarEspera' }[accion];
   const servicio = { [metodo]: mock.fn(registrarMovimiento) };
   const controlador = loadModule('src/controllers/ingresoController.js', { '../services/ingresoService': servicio });
   const cuentas = {
@@ -24,7 +24,7 @@ function crearRutas(registrarMovimiento = async id => ({ id: 42, ingreso_id: Num
   });
   const url = accion === 'editar' ? '/movimientos/7' : `/movimientos/7/${accion}`;
   return { servicio, solicitar: token => dispatch(rutas, {
-    method: accion === 'editar' ? 'PUT' : 'POST', url, originalUrl: '/api/ingresos' + url,
+    method: accion === 'editar' ? 'PUT' : accion === 'espera' ? 'DELETE' : 'POST', url, originalUrl: '/api/ingresos' + url,
     headers: token ? { authorization: `Bearer ${token}` } : {},
     body: { nombre: 'Persona manipulada', ingreso_id: 99, fecha_movimiento: '2000-01-01' }
   }) };
@@ -79,6 +79,41 @@ test('Espera: la confirmación informa conflictos y oculta los errores internos'
     assert.equal(respuesta.status, status || 500);
     assert.equal(respuesta.data.error, status ? 'Detalle de la falla' : 'No se pudo confirmar el ingreso. Intente nuevamente.');
   }
+});
+
+test('Espera: la eliminación exige sesión y permiso de ingresos y sólo usa el id de la URL', async () => {
+  const f = crearRutas(async id => ({ id: Number(id), archivo_jpg: null }), 'espera');
+  assert.equal((await f.solicitar(null)).status, 401);
+  assert.equal((await f.solicitar('sinPermiso')).status, 403);
+  assert.equal(f.servicio.eliminarEspera.mock.callCount(), 0);
+  assert.deepEqual(await f.solicitar('operador'), { status: 200, data: { success: true, id: 7 } });
+  assert.deepEqual(f.servicio.eliminarEspera.mock.calls[0].arguments, ['7']);
+});
+
+test('Espera: la eliminación conserva los conflictos y no expone errores internos', async () => {
+  for (const status of [400, 404, 409, undefined]) {
+    const f = crearRutas(async () => { throw Object.assign(new Error('Detalle interno'), { status }); }, 'espera');
+    const response = await f.solicitar('operador');
+    assert.equal(response.status, status || 500);
+    assert.equal(response.data.error, status ? 'Detalle interno' : 'No se pudo eliminar la espera. Intente nuevamente.');
+  }
+});
+
+test('Espera: el repositorio limita el borrado a un vehículo en espera sin movimientos vinculados', async () => {
+  const query = mock.fn(async () => ({ affectedRows: 1 }));
+  const repository = loadModule('src/repositories/movimientoIngresoRepository.js', { '../config/db': { query } });
+  const connection = {};
+  assert.equal(await repository.eliminarEspera(7, connection), true);
+  const [sql, params, received] = query.mock.calls[0].arguments;
+  assert.match(sql, /DELETE ingreso/);
+  assert.match(sql, /tipo_movimiento = 'INGRESO'/);
+  assert.match(sql, /estado_ingreso = 'EN_ESPERA'/);
+  assert.match(sql, /motivo <> 'Personal'/);
+  assert.match(sql, /egreso.id IS NULL/);
+  assert.deepEqual(params, [7]);
+  assert.equal(received, connection);
+  query.mock.mockImplementation(async () => ({ affectedRows: 0 }));
+  assert.equal(await repository.eliminarEspera(7, connection), false);
 });
 
 test('Egresos: la ruta utiliza el ingreso de la URL y descarta los datos enviados por el cliente', async () => {
@@ -201,14 +236,17 @@ test('Espera: el listado ofrece Dar ingreso solo a vehículos en espera y mantie
   const filas = html.match(/<tr>[\s\S]*?<\/tr>/g);
   const espera = filas.find(fila => fila.includes('<td>7</td>'));
   assert.match(espera, /data-dar-ingreso/);
+  assert.match(espera, /data-eliminar-espera/);
   assert.match(espera, /En espera/);
   assert.doesNotMatch(espera, /data-dar-egreso/);
   const ingresado = filas.find(fila => fila.includes('<td>8</td>'));
   assert.match(ingresado, /Sin egreso vinculado/);
   assert.match(ingresado, /data-dar-egreso/);
   assert.doesNotMatch(ingresado, /data-dar-ingreso/);
+  assert.doesNotMatch(ingresado, /data-eliminar-espera/);
   assert.equal((html.match(/data-dar-ingreso/g) || []).length, 1);
   assert.equal((html.match(/data-dar-egreso/g) || []).length, 2);
+  assert.equal((html.match(/data-eliminar-espera/g) || []).length, 1);
   assert.match(filas.find(fila => fila.includes('<td>9</td>')), /data-dar-egreso/);
   assert.match(html, /value="en_espera" selected/);
   assert.match(html, /estado=en_espera/);
@@ -271,10 +309,10 @@ test('Espera: el filtro separa los vehículos en espera de los ingresos efectivo
   }
 });
 
-for (const accion of ['ingreso', 'egreso']) {
+for (const accion of ['ingreso', 'egreso', 'espera']) {
   test(`Espera: el botón de ${accion} confirma con la API, evita doble clic y conserva filtros`, async () => {
     const elementos = new Map();
-    const titulo = accion === 'ingreso' ? 'Ingreso' : 'Egreso';
+    const titulo = accion === 'ingreso' ? 'Ingreso' : accion === 'espera' ? 'EliminarEspera' : 'Egreso';
     function elemento(id) {
       if (!elementos.has(id)) elementos.set(id, { dataset: {}, eventos: {}, textContent: '',
         classList: { add() {}, remove() {} }, replaceChildren() {},
@@ -287,7 +325,7 @@ for (const accion of ['ingreso', 'egreso']) {
     boton.dataset = { ingresoId: '7', persona: 'Ana', patente: 'AB123CD', empresa: 'Empresa', fecha: '10/12/2026' };
     let iniciar;
     const document = { body: { dataset: {} }, getElementById: elemento,
-      querySelectorAll: selector => selector === `[data-dar-${accion}]` ? [boton] : [],
+      querySelectorAll: selector => selector === (accion === 'espera' ? '[data-eliminar-espera]' : `[data-dar-${accion}]`) ? [boton] : [],
       addEventListener(evento, callback) { iniciar = callback; }
     };
     const window = { location: { href: 'http://localhost/ingresos/listado?estado=en_espera&page=2' } };
@@ -306,10 +344,11 @@ for (const accion of ['ingreso', 'egreso']) {
     await envio;
     assert.equal(fetch.mock.callCount(), 1);
     assert.equal(fetch.mock.calls[0].arguments[0], `/api/ingresos/movimientos/7/${accion}`);
+    assert.equal(fetch.mock.calls[0].arguments[1].method, accion === 'espera' ? 'DELETE' : 'POST');
     const destino = new URL(window.location.href);
     assert.equal(destino.searchParams.get('estado'), 'en_espera');
     assert.equal(destino.searchParams.get('page'), '2');
-    assert.equal(destino.searchParams.get(accion === 'ingreso' ? 'registrado' : 'egreso'), '1');
+    assert.equal(destino.searchParams.get(accion === 'ingreso' ? 'registrado' : accion === 'espera' ? 'espera_eliminada' : 'egreso'), '1');
   });
 }
 

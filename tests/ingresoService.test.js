@@ -12,7 +12,8 @@ function crearContexto() {
     obtenerParaEgreso: mock.fn(async () => ({ id: 7, tipo_movimiento: 'INGRESO', motivo: 'CNFU/NFU',
       nombre: 'Ana', apellido: 'García', patente: 'AB123CD', empresa: 'Empresa de prueba' })),
     obtenerEgreso: mock.fn(async () => null), obtenerDetalle: mock.fn(async () => null), actualizar: mock.fn(async () => {}),
-    confirmarIngreso: mock.fn(async id => ({ id, estado_ingreso: 'INGRESADO', fecha_movimiento: new Date('2026-12-10T15:00:00Z') }))
+    confirmarIngreso: mock.fn(async id => ({ id, estado_ingreso: 'INGRESADO', fecha_movimiento: new Date('2026-12-10T15:00:00Z') })),
+    eliminarEspera: mock.fn(async () => true)
   };
   const clientes = { obtenerTodos: mock.fn(async () => []), obtenerPorId: mock.fn(async () => ({ id: 2, empresa: 'Empresa de prueba' })) };
   const ordenes = { obtenerParaIngresosLogistica: mock.fn(async () => []),
@@ -441,6 +442,49 @@ test('Ingresos: confirmar rechaza identificadores inválidos antes de abrir una 
     await assert.rejects(f.servicio.registrarIngreso(id), { status: 400 });
   }
   assert.equal(f.db.withTransaction.mock.callCount(), 0);
+});
+
+test('Espera: eliminar bloquea el registro y usa la misma transacción sin crear ingreso ni egreso', async () => {
+  const f = crearContexto();
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ id: 7, tipo_movimiento: 'INGRESO',
+    estado_ingreso: 'EN_ESPERA', motivo: 'NFU', archivo_jpg: '/uploads/ingresos/adjunto.pdf' }));
+  assert.deepEqual(await f.servicio.eliminarEspera('7'), { id: 7, archivo_jpg: '/uploads/ingresos/adjunto.pdf' });
+  assert.deepEqual(f.movimientos.obtenerParaEgreso.mock.calls[0].arguments, [7, f.conexion]);
+  assert.deepEqual(f.movimientos.obtenerEgreso.mock.calls[0].arguments, [7, f.conexion]);
+  assert.deepEqual(f.movimientos.eliminarEspera.mock.calls[0].arguments, [7, f.conexion]);
+  assert.equal(f.movimientos.crear.mock.callCount(), 0);
+  assert.equal(f.movimientos.confirmarIngreso.mock.callCount(), 0);
+});
+
+test('Espera: eliminar rechaza identificadores inválidos y vehículos ya ingresados, vinculados o personales', async () => {
+  const invalid = crearContexto();
+  for (const id of [null, {}, [], true, 0, -1, '01', '1.5', '7 OR 1=1', Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(invalid.servicio.eliminarEspera(id), { status: 400 });
+  }
+  assert.equal(invalid.db.withTransaction.mock.callCount(), 0);
+  for (const [row, status] of [
+    [null, 404],
+    [{ tipo_movimiento: 'INGRESO', motivo: 'NFU', estado_ingreso: 'INGRESADO' }, 409],
+    [{ tipo_movimiento: 'EGRESO', motivo: 'NFU', estado_ingreso: 'EN_ESPERA' }, 409],
+    [{ tipo_movimiento: 'INGRESO', motivo: 'Personal', estado_ingreso: 'EN_ESPERA' }, 409]
+  ]) {
+    const f = crearContexto();
+    f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => row);
+    await assert.rejects(f.servicio.eliminarEspera(7), { status });
+    assert.equal(f.movimientos.eliminarEspera.mock.callCount(), 0);
+  }
+  const linked = crearContexto();
+  linked.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ tipo_movimiento: 'INGRESO', motivo: 'Acero', estado_ingreso: 'EN_ESPERA' }));
+  linked.movimientos.obtenerEgreso.mock.mockImplementation(async () => ({ id: 8 }));
+  await assert.rejects(linked.servicio.eliminarEspera(7), { status: 409 });
+  assert.equal(linked.movimientos.eliminarEspera.mock.callCount(), 0);
+});
+
+test('Espera: un borrado que no afecta al registro se informa como conflicto', async () => {
+  const f = crearContexto();
+  f.movimientos.obtenerParaEgreso.mock.mockImplementation(async () => ({ tipo_movimiento: 'INGRESO', motivo: 'Basura', estado_ingreso: 'EN_ESPERA' }));
+  f.movimientos.eliminarEspera.mock.mockImplementation(async () => false);
+  await assert.rejects(f.servicio.eliminarEspera(7), { status: 409 });
 });
 
 test('Ingresos: confirmar rechaza personal, egresos y registros que ya no están en espera', async () => {

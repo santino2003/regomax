@@ -215,6 +215,29 @@ class IngresoService {
         });
     }
 
+    async eliminarEspera(ingresoId) {
+        if (!['string', 'number'].includes(typeof ingresoId) || !/^[1-9]\d*$/.test(String(ingresoId)) || !Number.isSafeInteger(Number(ingresoId))) {
+            throw this.errorValidacion('Seleccione una espera válida.');
+        }
+        const id = Number(ingresoId);
+        return db.withTransaction(async connection => {
+            // Compartir el bloqueo de Dar ingreso: si otro operador confirmó primero, no eliminar.
+            const ingreso = await movimientoIngresoRepository.obtenerParaEgreso(id, connection);
+            if (!ingreso) throw this.errorValidacion('La espera seleccionada no existe.', 404);
+            if (ingreso.tipo_movimiento !== 'INGRESO' || ingreso.motivo === 'Personal'
+                || ingreso.estado_ingreso !== 'EN_ESPERA') {
+                throw this.errorValidacion('Solo se puede eliminar la espera de un vehículo que aún no ingresó.', 409);
+            }
+            if (await movimientoIngresoRepository.obtenerEgreso(id, connection)) {
+                throw this.errorValidacion('Este vehículo ya tiene un movimiento vinculado. Actualice el listado.', 409);
+            }
+            if (!await movimientoIngresoRepository.eliminarEspera(id, connection)) {
+                throw this.errorValidacion('La espera cambió. Actualice el listado antes de eliminarla.', 409);
+            }
+            return { id, archivo_jpg: ingreso.archivo_jpg || null };
+        });
+    }
+
     async registrarIngreso(ingresoId) {
         if (!['string', 'number'].includes(typeof ingresoId) || !/^[1-9]\d*$/.test(String(ingresoId)) || !Number.isSafeInteger(Number(ingresoId))) {
             throw this.errorValidacion('Seleccione un ingreso válido.');
